@@ -142,3 +142,14 @@ def test_lageplan_snapshot_und_bericht_bilder_existieren(tmp_path):
     with zipfile.ZipFile(erg.ausgabe / "verstoesse.bcf") as z:
         bilder = [n for n in z.namelist() if n.endswith("snapshot.png")]
         assert len(bilder) == 1
+
+
+def test_verstoss_stil_fuellt_nur_die_baugrenze():
+    """In QGIS war bei einer GRZ-Verletzung das ganze Gebäude rot gefüllt und verdeckte die Überschreitung."""
+    from bplancheck.ebenen import _verstoss_stil
+    wurzel = ET.fromstring(_verstoss_stil())
+    symbol = {r.get("filter"): r.get("symbol") for r in wurzel.iter("rule")}
+    stil = {s.get("name"): next((o.get("value") for o in s.iter("Option") if o.get("name") == "style"), None)
+            for s in wurzel.iter("symbol")}
+    assert stil[symbol["\"regel\" = 'baugrenze'"]] == "solid"
+    assert stil[symbol["ELSE"]] == "no"

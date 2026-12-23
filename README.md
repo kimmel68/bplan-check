@@ -101,7 +101,9 @@ in eine Gruppe.
 2. In QGIS: Erweiterungen → Erweiterungen verwalten → Aus ZIP installieren (experimentelle Erweiterungen zulassen).
 3. Im Dialog das Python mit installiertem bplancheck eintragen.
 
-**In QGIS selbst noch nicht getestet.** Die Argumentliste und die Exitcodes sind ohne QGIS geprüft.
+Jeder Lauf schreibt in einen eigenen Unterordner mit Datum und Uhrzeit.
+
+Getestet mit QGIS 3.44 und QGIS 4.2 unter Windows.
 
 ## Grenzen
 

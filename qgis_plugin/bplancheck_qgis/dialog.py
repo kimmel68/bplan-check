@@ -4,14 +4,16 @@ Das Plugin rechnet nicht selbst. Es startet das Python aus den Einstellungen (mi
 und liest danach die Ausgabedateien.
 """
 import os
+import time
 from pathlib import Path
 
-from qgis.core import QgsProject, QgsSettings, QgsVectorLayer
-from qgis.PyQt.QtCore import QProcess
+from qgis.core import QgsCoordinateTransform, QgsProject, QgsRectangle, QgsSettings, QgsVectorLayer
+from qgis.PyQt.QtCore import QProcess, QProcessEnvironment, QUrl
+from qgis.PyQt.QtGui import QDesktopServices
 from qgis.PyQt.QtWidgets import (QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
                                  QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget)
 
-from .aufruf import baue_argumente, deute_exitcode
+from .aufruf import baue_argumente, deute_lauf, neuer_laufordner, saubere_umgebung
 
 EINSTELLUNG_PYTHON = "bplancheck/python"
 # Ebenen aus ebenen.gpkg, oben zuerst
@@ -48,14 +50,21 @@ class BPlanCheckDialog(QDialog):
 
         self.knopf = QPushButton("Prüfen")
         self.knopf.clicked.connect(self.pruefen)
+        self.bericht = QPushButton("Bericht öffnen")
+        self.bericht.setEnabled(False)
+        self.bericht.clicked.connect(self._bericht_oeffnen)
         self.status = QLabel("Bereit.")
+        self.status.setWordWrap(True)
         self.protokoll = QPlainTextEdit()
         self.protokoll.setReadOnly(True)
         self.protokoll.setMaximumHeight(160)
 
         haupt = QVBoxLayout(self)
         haupt.addLayout(formular)
-        haupt.addWidget(self.knopf)
+        knoepfe = QHBoxLayout()
+        knoepfe.addWidget(self.knopf, 1)
+        knoepfe.addWidget(self.bericht)
+        haupt.addLayout(knoepfe)
         haupt.addWidget(self.status)
         haupt.addWidget(self.protokoll)
 
@@ -99,34 +108,45 @@ class BPlanCheckDialog(QDialog):
             QMessageBox.warning(self, "B-Plan-Check", "Bitte angeben: " + ", ".join(fehlt) + ".")
             return
         QgsSettings().setValue(EINSTELLUNG_PYTHON, self.python.text().strip())
-        self._ausgabe = Path(self.ausgabe.text().strip())
+        # QGIS hält die geladenen Ebenen offen, darum schreibt jeder Lauf in einen eigenen Unterordner.
+        self._ausgabe = neuer_laufordner(self.ausgabe.text().strip())
         args = baue_argumente(python=self.python.text().strip(), plan=self.plan.text().strip(),
                               ifc=self.ifc.text().strip(), grundstueck=self.grundstueck.text().strip(),
                               ausgabe=self._ausgabe, versatz=self.versatz.text().strip() or None)
         self._prozess = QProcess(self)
-        self._prozess.setProcessChannelMode(QProcess.MergedChannels)
+        umgebung = QProcessEnvironment()
+        for name, wert in saubere_umgebung(os.environ).items():
+            umgebung.insert(name, wert)
+        self._prozess.setProcessEnvironment(umgebung)
+        self._prozess.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         self._prozess.finished.connect(self._fertig)
         self._prozess.errorOccurred.connect(self._fehler)
         self.knopf.setEnabled(False)
+        self.bericht.setEnabled(False)
         self.status.setText("Prüfung läuft …")
         self.protokoll.clear()
+        self._beginn = time.time()
         self._prozess.start(args[0], args[1:])
 
     def _fehler(self, fehler):
-        if fehler == QProcess.FailedToStart:
-            self._abschluss("Das Python aus den Einstellungen kann nicht gestartet werden.", 2)
+        if fehler == QProcess.ProcessError.FailedToStart:
+            self._abschluss("Das Python aus den Einstellungen kann nicht gestartet werden.", False)
 
     def _fertig(self, code, _status):
         ausgabe = bytes(self._prozess.readAllStandardOutput()).decode("utf-8", "replace")
         self.protokoll.setPlainText(ausgabe)
-        self._abschluss(deute_exitcode(code), code)
+        self._abschluss(*deute_lauf(code, self._ausgabe, self._beginn))
 
-    def _abschluss(self, text, code):
+    def _abschluss(self, text, gelungen):
         self._prozess = None
         self.knopf.setEnabled(True)
+        self.bericht.setEnabled(gelungen)
         self.status.setText(text)
-        if code in (0, 1):
+        if gelungen:
             self._ebenen_laden()
+
+    def _bericht_oeffnen(self):
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._ausgabe / "bericht.html")))
 
     # ------------------------------------------------------------ Ebenen in QGIS
     def _ebenen_laden(self):
@@ -138,8 +158,10 @@ class BPlanCheckDialog(QDialog):
         alt = wurzel.findGroup(GRUPPE)
         if alt is not None:
             wurzel.removeChildNode(alt)
+        leer = not projekt.mapLayers()
         gruppe = wurzel.insertGroup(0, GRUPPE)
-        for name in reversed(EBENEN):
+        geladen = []
+        for name in EBENEN:
             ebene = QgsVectorLayer(f"{gpkg}|layername={name}", name, "ogr")
             if not ebene.isValid():
                 continue
@@ -148,4 +170,22 @@ class BPlanCheckDialog(QDialog):
                 ebene.loadNamedStyle(str(stil))
             projekt.addMapLayer(ebene, False)
             gruppe.addLayer(ebene)
-        self.iface.mapCanvas().refresh()
+            geladen.append(ebene)
+        self._hinzoomen(projekt, geladen, leer)
+
+    def _hinzoomen(self, projekt, ebenen, leer):
+        """Karte auf das Ergebnis richten. Ein leeres Projekt übernimmt das Koordinatensystem des Plans."""
+        if not ebenen:
+            return
+        if leer:
+            projekt.setCrs(ebenen[0].crs())
+        rahmen = QgsRectangle()
+        for ebene in ebenen:
+            if ebene.featureCount() > 0:
+                wandler = QgsCoordinateTransform(ebene.crs(), projekt.crs(), projekt)
+                rahmen.combineExtentWith(wandler.transformBoundingBox(ebene.extent()))
+        karte = self.iface.mapCanvas()
+        if not rahmen.isEmpty():
+            rahmen.scale(1.1)
+            karte.setExtent(rahmen)
+        karte.refresh()

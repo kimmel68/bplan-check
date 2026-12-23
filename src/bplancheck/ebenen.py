@@ -161,16 +161,22 @@ _STILE = {
 
 
 def _verstoss_stil():
-    regel_id, flaechen_id = uuid.uuid4().hex, uuid.uuid4().hex
+    """Baulinie als Linie, Baugrenze gefüllt. Alles andere betrifft das ganze Gebäude und wird nur umrandet,
+    sonst deckt es die Stelle zu, an der die Baugrenze überschritten ist."""
+    def regel(name, titel, symbol):
+        ausdruck = "ELSE" if name is None else f"\"regel\" = '{name}'"
+        return (f'<rule key="{uuid.uuid4().hex}" filter={quoteattr(ausdruck)} label={quoteattr(titel)}'
+                f' symbol="{symbol}"/>')
     return (
         '<renderer-v2 type="RuleRenderer" symbollevels="0" forceraster="0" enableorderby="0">'
         f'<rules key="{uuid.uuid4().hex}">'
-        f'<rule key="{regel_id}" filter={quoteattr(chr(34) + "regel" + chr(34) + " = " + chr(39) + "baulinie" + chr(39))}'
-        ' label="Verstoß Baulinie" symbol="0"/>'
-        f'<rule key="{flaechen_id}" filter="ELSE" label="Verstoß Fläche" symbol="1"/>'
-        "</rules><symbols>"
+        + regel("baulinie", "Baulinie nicht eingehalten", 0)
+        + regel("baugrenze", "Außerhalb der Baugrenze", 1)
+        + regel(None, "Ganzes Gebäude betroffen", 2)
+        + "</rules><symbols>"
         + _linien_symbol("0", "215,25,28", "1.0")
         + _fuell_symbol("1", "215,25,28", "142,26,20", 150)
+        + _fuell_symbol("2", "215,25,28", "215,25,28", 0, stil="no", rand_breite="0.8")
         + "</symbols></renderer-v2>")
 
 

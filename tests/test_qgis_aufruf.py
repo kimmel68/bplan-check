@@ -1,9 +1,11 @@
 """K8: Argumentliste für das QGIS-Plugin (ohne QGIS-Importe) und das Zip-Skript."""
 import importlib.util
+import json
 import os
 import re
 import subprocess
 import sys
+import time
 import zipfile
 from pathlib import Path
 
@@ -93,3 +95,50 @@ def test_metadata_angaben():
     text = (PLUGIN / "bplancheck_qgis" / "metadata.txt").read_text(encoding="utf-8")
     for zeile in ("qgisMinimumVersion=3.28", "experimental=True", "license=GPL-3.0"):
         assert zeile in text
+
+
+def test_umgebung_von_qgis_wird_nicht_weitergegeben(tmp_path):
+    """QGIS setzt PYTHONHOME und eigene Suchpfade. Damit fand das fremde Python bplancheck nicht."""
+    qgis, eigen = str(tmp_path / "QGIS" / "bin"), str(tmp_path / "QGIS-Daten")
+    neu = aufruf.saubere_umgebung({
+        "PYTHONHOME": "x", "PythonPath": "y", "PYTHONEXECUTABLE": "e", "PROJ_LIB": "z", "GDAL_DATA": "g", "TEMP": "t",
+        "OSGEO4W_ROOT": str(tmp_path / "QGIS"), "Path": os.pathsep.join([qgis, eigen])})
+    assert {k for k in neu if k.upper().startswith("PYTHON")} == {"PYTHONUTF8"}
+    assert not {k.upper() for k in neu} & {"PROJ_LIB", "GDAL_DATA"}
+    assert neu["TEMP"] == "t"
+    assert neu["Path"] == eigen
+
+
+def _ergebnis(ordner, *status):
+    (ordner / "ergebnis.json").write_text(
+        json.dumps({"ergebnisse": [{"status": s} for s in status]}), encoding="utf-8")
+
+
+def test_absturz_ist_kein_verstoss(tmp_path):
+    """Python endet ohne bplancheck mit 1. Das stand als „Verstöße gefunden“ im Dialog."""
+    text, gelungen = aufruf.deute_lauf(1, tmp_path, time.time())
+    assert not gelungen and "kein Ergebnis" in text
+
+
+def test_altes_ergebnis_zaehlt_nicht(tmp_path):
+    _ergebnis(tmp_path, "erfuellt")
+    assert aufruf.deute_lauf(0, tmp_path, time.time() + 60)[1] is False
+
+
+def test_nicht_pruefbar_wird_genannt(tmp_path):
+    _ergebnis(tmp_path, "erfuellt", "nicht_pruefbar", "nicht_pruefbar")
+    text, gelungen = aufruf.deute_lauf(0, tmp_path, time.time())
+    assert gelungen and "1 von 3 Regeln erfüllt" in text and "2 nicht prüfbar" in text
+
+
+def test_enums_gelten_in_qt5_und_qt6():
+    text = (PLUGIN / "bplancheck_qgis" / "dialog.py").read_text(encoding="utf-8")
+    assert "QProcess.MergedChannels" not in text and "QProcess.FailedToStart" not in text
+
+
+def test_jeder_lauf_bekommt_einen_eigenen_ordner(tmp_path):
+    """QGIS hält ebenen.gpkg offen. Ein zweiter Lauf in denselben Ordner scheiterte daran."""
+    erster = aufruf.neuer_laufordner(tmp_path)
+    erster.mkdir()
+    zweiter = aufruf.neuer_laufordner(tmp_path)
+    assert erster != zweiter and not zweiter.exists() and zweiter.parent == tmp_path
