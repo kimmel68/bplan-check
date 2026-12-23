@@ -11,8 +11,13 @@ import pytest
 from shapely.geometry import Polygon, box
 
 from beispielwelt import E0, N0, drehung_ecken, lauf, ring
+from bplancheck.auswertung import deutsch
 
 EBENEN = ["verstoesse", "gebaeudeumriss", "grundstueck", "ueberbaubare_flaechen", "baugebiete"]
+
+
+def test_deutsche_zahlen_lassen_ein_datum_stehen():
+    assert deutsch("GRZ = 0.1600, Fassung vom 13.05.2017.") == "GRZ = 0,1600, Fassung vom 13.05.2017."
 
 
 # K5

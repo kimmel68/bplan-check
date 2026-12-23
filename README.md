@@ -7,6 +7,19 @@ verletzt. Das Ergebnis ist ein lesbarer Bericht (HTML und PDF), die Verstöße a
 **Technische Vorprüfung, keine rechtsverbindliche Auskunft.** Nicht geprüft werden textliche Festsetzungen,
 Abstandsflächen und Landesrecht.
 
+## Installation
+
+Nötig sind Python 3.10 oder neuer und beim ersten Mal eine Internetverbindung. Getestet ist das Programm unter Windows.
+
+- **Ohne Kommandozeile:** `starten.bat` doppelklicken. Beim ersten Start richtet sie alles ein, danach öffnet sie
+  das Fenster.
+- **Mit Kommandozeile**, im Projektordner:
+
+```bat
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -e .
+```
+
 ## Schnellstart mit Beispiel
 
 Das Paket enthält einen selbst erzeugten Beispielplan (Fantasiegemeinde, XPlanGML 6.0) mit Baugrenzen,
@@ -19,19 +32,19 @@ einer Baulinie, GRZ, GFZ, Z und Höhe. Dazu gibt es ein passendes und ein falsch
 ```
 
 Das passende Gebäude erfüllt alle sechs Regeln (Exitcode 0). Das falsche verletzt alle sechs (Exitcode 1).
-Mit `bplancheck fenster` öffnet sich das Fenster, der Knopf „Mit Beispiel ausprobieren“ führt den Beispielweg aus.
-
-Installation im Projektordner: `.venv\Scripts\python.exe -m pip install -e .` (optional `[test]` für pytest).
+Mit `.venv\Scripts\python.exe -m bplancheck.cli fenster` öffnet sich das Fenster, der Knopf „Mit Beispiel
+ausprobieren“ führt den Beispielweg aus.
 
 ## Eingaben
 
 - **Bebauungsplan:** XPlanGML 5.2 bis 6.0 (GML). Bezugssystem EPSG:25831, 25832, 25833 oder vergleichbar ETRS89/UTM.
-- **Gebäudemodell:** IFC4 mit Georeferenz (`IfcMapConversion` und `IfcProjectedCRS`). Ohne Georeferenz gibt
+- **Gebäudemodell:** IFC4 (auch IFC4X3) mit Georeferenz (`IfcMapConversion` und `IfcProjectedCRS`). Ohne Georeferenz gibt
   `--versatz ost,nord,drehung_grad,hoehe` die Lage an; die Koordinaten werden dann im Bezugssystem des Plans angenommen.
   Ohne Georeferenz und ohne `--versatz` sind alle sechs Regeln „nicht prüfbar“.
 - **Grundstück:** GeoJSON oder WKT, Fläche in EPSG:25832 oder in Grad (WGS84, wird umgerechnet).
 - **Festsetzungen (optional):** `--festsetzungen werte.json` ergänzt fehlende Werte, siehe unten.
-- **Weitere Optionen:** `--gelaendehoehe` (m NHN, für relative Höhenangaben), `--vollgeschosse` (feste Zahl),
+- **Weitere Optionen:** `--gelaendehoehe` (m NHN, für Höhen über Gelände), `--bezugshoehe` (m NHN, für Höhen über
+  Straßenmitte, Gehweg, Erdgeschossfußboden oder dem Bezugspunkt des Plans), `--vollgeschosse` (feste Zahl),
   `--vollgeschoss-hoehe` (Standard 2,30 m), `--vollgeschoss-anteil` (Standard 2/3).
 
 ## Was jede Regel prüft
@@ -39,21 +52,41 @@ Installation im Projektordner: `.venv\Scripts\python.exe -m pip install -e .` (o
 | Regel | Geprüft wird | Nicht geprüft |
 |---|---|---|
 | Baugrenze | Der Gebäudeumriss liegt in den überbaubaren Flächen (Toleranz 0,02 m). Ist = Fläche außerhalb in m². | Ausnahmen nach § 23 BauNVO, textliche Festsetzungen |
-| Baulinie | Der Umriss steht auf der Baulinie (Kontakt in m, Toleranz 0,05 m). | Ermessen bei teilweisem Zurücktreten |
+| Baulinie | Der Umriss und jedes Geschoss stehen auf der Baulinie (Kontakt in m, Toleranz 0,05 m). | Ermessen bei teilweisem Zurücktreten |
 | GRZ | Grundfläche des Gebäudes geteilt durch die anrechenbare Grundstücksfläche im Baugebiet. | Garagen, Stellplätze, Zufahrten und Nebenanlagen (§ 19 Abs. 4 BauNVO) |
 | GFZ | Summe der Vollgeschoss-Flächen geteilt durch die anrechenbare Grundstücksfläche. | Landesrechtliche Abweichungen |
 | Vollgeschosse | Zahl der Vollgeschosse gegen Z bzw. Zzwingend (Höchst- und Mindestzahl). | Landesrechtliche Vollgeschoss-Definition, Kellergeschosse |
 | Gebäudehöhe | Höchster Punkt des Modells (Dach und Aufbauten eingeschlossen) gegen die Höhenangabe (NHN oder Bezugspunkt 2000, 3000, 6000). | Traufhöhe (Bezugspunkt 1000), Dachformen |
 
-Außerdem nicht geprüft: Abstandsflächen, Nutzungsart, Einfriedungen und alles, was nicht in XPlanGML als Wert steht.
+Zum Gebäudeumriss zählen Wände, Decken, Stützen, Vorhangfassaden und Scheiben der oberirdischen Geschosse (`IfcWall`,
+`IfcSlab`, `IfcColumn`, `IfcCurtainWall`, `IfcPlate`) samt ihren Schichten. Dächer, Kellerbauteile und alle übrigen
+Bauteile zählen nicht mit. Ragen sie über den Umriss hinaus und könnten sie ein Ergebnis ändern, ist die Regel „nicht
+prüfbar“, und der Bericht nennt sie.
+
+Außerdem nicht geprüft: Abstandsflächen, Nutzungsart, Einfriedungen, Baumassenzahl (BMZ), Bauweise, Dachform und alles,
+was nicht in XPlanGML als Wert steht. Setzt der Plan am Gebäude BMZ, Bauweise oder Dachform fest, steht das bei den
+Hinweisen zur Eingabe, die BMZ auch im Gesamturteil.
 
 ## Status
 
 - **erfüllt:** Die Regel ist im Modell eingehalten.
 - **verletzt:** Die Regel ist verletzt. Die Verstoßfläche steht im Lageplan rot und in der Ebene `verstoesse`.
-- **nicht prüfbar:** Die Angaben reichen nicht für ein sicheres Urteil, zum Beispiel weil eine Festsetzung fehlt,
-  das Modell nicht georeferenziert ist oder das Gebäude über die Fläche hinausragt. Das ist kein Bestehen.
-  Der Gesamttext lautet dann „Kein Verstoß gefunden, aber N Regeln nicht prüfbar“.
+- **nicht prüfbar:** Die Angaben reichen nicht für ein sicheres Urteil. Das ist kein Bestehen. Der Gesamttext lautet
+  dann „Kein Verstoß gefunden, aber N Regeln nicht prüfbar“, der Grund steht bei der Regel.
+
+Häufige Gründe für „nicht prüfbar“:
+
+- Eine Festsetzung fehlt. Hat der Plan keine Baulinie, ist diese Regel immer „nicht prüfbar“.
+- Das Modell hat keine Georeferenz, Bauteile ohne Geometrie oder ist beschädigt.
+- Ein Dach, ein Keller oder ein anderes nicht mitgezähltes Bauteil ragt über die Baugrenze.
+- Ein Geschoss liegt unter einem geneigten Dach und entscheidet über die Zahl der Vollgeschosse. Das regelt das
+  Landesrecht; mit `--vollgeschosse` lässt sich die Zahl vorgeben.
+- Ein Teil des Gebäudes tritt von der Baulinie zurück oder kragt nur in einem Geschoss bis zu ihr aus.
+- Die Festsetzung gilt laut Plan nur unter der Erde, nur für bestimmte Geschosse, befristet oder fällt künftig weg.
+- Der Plan ist laut Datei ganz oder teilweise außer Kraft oder wurde durch einen anderen Plan geändert. Dann gilt keine
+  Regel als erfüllt.
+
+Ist ein Plan noch im Verfahren, wird gegen den Entwurf geprüft, und das Gesamturteil sagt es dazu.
 
 ## Ausgaben
 
@@ -67,12 +100,20 @@ Außerdem nicht geprüft: Abstandsflächen, Nutzungsart, Einfriedungen und alles
   schräg von oben auf den Ort (Modellkoordinaten in Metern) und den betroffenen Bauteilen (IfcGuid)
 - `ergebnis.json` (maschinenlesbar)
 
-Mit `--nur-json` nur `ergebnis.json`. Exitcode: 0 kein Verstoß, 1 Verstoß, 2 Fehler in den Eingaben.
+Mit `--nur-json` nur `ergebnis.json`. Jeder Lauf ersetzt die Dateien des vorigen Laufs im selben Ordner, andere Dateien
+bleiben. Ist eine davon gesperrt, etwa das PDF in einem Betrachter, bricht der Lauf ab und das alte Ergebnis bleibt ganz.
+
+| Exitcode | Bedeutung |
+|---|---|
+| 0 | alle sechs Regeln geprüft und erfüllt |
+| 1 | mindestens eine Regel verletzt |
+| 2 | Fehler, es gibt kein Ergebnis |
+| 3 | kein Verstoß gefunden, aber nicht alle Regeln prüfbar |
 
 ## Festsetzungen von Hand
 
 Fehlt im Plan ein Wert (GRZ, GFZ, Z, Zzwingend, Höhe), kann er von Hand ergänzt werden. Schlüssel sind die
-gml:id des Flächen oder `grundstueck` für alle Flächen des Plans:
+gml:id der Flächen oder `grundstueck` für alle Flächen des Plans:
 
 ```json
 {
@@ -107,12 +148,21 @@ Getestet mit QGIS 3.44 und QGIS 4.2 unter Windows.
 
 ## Grenzen
 
-- Nur IFC4. IFC2X3 wird nicht gelesen.
-- Ohne Georeferenz (IfcMapConversion) gibt es keinen Lageplan-Abgleich; nur mit `--versatz` oder Festsetzung.
+- Nur IFC4 und IFC4X3. IFC2X3 wird mit einer Meldung abgelehnt.
+- Ohne Georeferenz (IfcMapConversion) gibt es keinen Lageplan-Abgleich; nur mit `--versatz`.
 - Textliche Festsetzungen, Ausnahmen, Abweichungen und Landesrecht werden nicht ausgewertet.
 - Mehrere Gebäude oder mehrere Baugebiete mit unterschiedlichen Werten unter einem Gebäude führen zu „nicht prüfbar“.
-- Die Testdaten in `testdaten/` stammen aus dem XLeitstelle-Repository, ihre Lizenz ist ungeklärt
-  (siehe `testdaten/QUELLEN.md`). Das Beispiel im Paket ist eigens erzeugt.
+- Geprüft wurde mit selbst erzeugten IFC-Modellen und vier echten Testplänen, nicht mit Modellen aus CAD-Programmen.
+
+## Tests
+
+```bat
+.venv\Scripts\python.exe -m pip install -e .[test]
+.venv\Scripts\python.exe -m pytest
+```
+
+Einige Tests nutzen vier Testpläne der XLeitstelle. Ihre Lizenz ist ungeklärt, deshalb liegen sie nicht im Repository
+(Bezug: `testdaten/QUELLEN.md`). Ohne sie werden diese Tests übersprungen. Das Beispiel im Paket ist eigens erzeugt.
 
 ## Lizenz
 

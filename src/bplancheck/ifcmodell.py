@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+import re
+from dataclasses import dataclass, field, replace
 
 import ifcopenshell
 import ifcopenshell.geom
@@ -17,14 +18,28 @@ from shapely.geometry.base import BaseGeometry
 
 from .xplan import normiere_crs
 
+# Diese Bauteile bilden den Gebäudeumriss. Alle anderen zählen nicht mit, werden aber gemerkt, wenn sie über ihn
+# hinausragen (Modell.uebergangen).
 UMRISS = ("IfcWall", "IfcSlab", "IfcColumn", "IfcCurtainWall", "IfcPlate")
-# zählen nicht zum Umriss, ragen aber ggf. über ihn hinaus
-SONSTIGE = ("IfcBeam", "IfcBuildingElementProxy", "IfcMember", "IfcStair", "IfcStairFlight",
-            "IfcRamp", "IfcRampFlight", "IfcRailing", "IfcFooting", "IfcChimney")
-OHNE = ("IfcOpeningElement", "IfcVirtualElement", "IfcGeographicElement", "IfcCivilElement",
-        "IfcFeatureElement")
+# kein Teil des Gebäudes: Aussparungen, gedachte Grenzen, Oberflächenmerkmale
+OHNE = ("IfcFeatureElementSubtraction", "IfcSurfaceFeature", "IfcVirtualElement")
+GELAENDE = ("IfcGeographicElement", "IfcCivilElement")
+OEFFNUNG = ("IfcDoor", "IfcWindow")
+SCHRAEG = ("IfcRoof", *UMRISS, "IfcCovering", "IfcBuildingElementProxy", "IfcBuildingElementPart", "IfcMember",
+           "IfcBeam")
+UEBERSTAND = 0.02         # m, ab hier ragt ein Bauteil über den Umriss hinaus
+UEBERSTAND_OEFFNUNG = 0.10  # m, Fensterbank und Türrahmen stehen immer etwas vor
+RAUMHOEHE = 2.30          # m, darunter passt kein weiteres Geschoss
 ALLE = ("baugrenze", "baulinie", "grz", "gfz", "vollgeschosse", "gebaeudehoehe")
 GESCHOSSREGELN = ("gfz", "vollgeschosse")
+BAUTEILNAMEN = {
+    "IfcRoof": "Dach", "IfcSlab": "Platte", "IfcWall": "Wand", "IfcWallStandardCase": "Wand", "IfcColumn": "Stütze",
+    "IfcCurtainWall": "Vorhangfassade", "IfcPlate": "Blech oder Scheibe", "IfcCovering": "Verkleidung",
+    "IfcBuildingElementPart": "Bauteilschicht", "IfcBeam": "Träger", "IfcMember": "Stab", "IfcStair": "Treppe",
+    "IfcStairFlight": "Treppenlauf", "IfcRamp": "Rampe", "IfcRampFlight": "Rampenlauf", "IfcRailing": "Geländer",
+    "IfcFooting": "Fundament", "IfcPile": "Pfahl", "IfcChimney": "Schornstein", "IfcDoor": "Tür",
+    "IfcWindow": "Fenster", "IfcBuildingElementProxy": "Bauteil ohne Art", "IfcProxy": "Bauteil ohne Art",
+    "IfcTank": "Tank", "IfcShadingDevice": "Sonnenschutz", "IfcElementAssembly": "Baugruppe"}
 
 
 class ModellFehler(Exception):
@@ -37,6 +52,18 @@ class Geschoss:
     hoehe: float  # m, lokal
     umriss: BaseGeometry
     oberirdisch: bool
+    decke: float | None = None   # m, lokal: Höhe des nächsten Geschosses
+    lokal: BaseGeometry = field(default_factory=Polygon)        # Umriss in Modellkoordinaten
+    durchgehend: BaseGeometry = field(default_factory=Polygon)  # Wände, die aus einem anderen Geschoss hereinreichen
+    daneben: BaseGeometry = field(default_factory=Polygon)      # übergangene Bauteile dieses Geschosses
+
+
+@dataclass
+class Uebergangen:
+    """Bauteil, das nicht zum Umriss zählt, aber über ihn hinausragt."""
+    art: str   # "dach", "unterirdisch" oder "andere"
+    name: str
+    grundriss: BaseGeometry
 
 
 @dataclass
@@ -50,8 +77,8 @@ class Modell:
     warnungen: list = field(default_factory=list)
     zweifel: list = field(default_factory=list)   # (betroffene Regeln, Grund)
     teile: list = field(default_factory=list)     # (Grundriss, Oberkante lokal) je Dreieck
-    sonstiges: BaseGeometry = field(default_factory=Polygon)
-    dach_geneigt: bool = False
+    uebergangen: list = field(default_factory=list)  # Uebergangen, nur was über den Umriss ragt
+    schraegen: np.ndarray = field(default_factory=lambda: np.empty((0, 3, 3)))  # geneigte Dreiecke, lokal
     bauteile: list = field(default_factory=list)  # (IfcGuid, Grundriss); Karte wenn georeferenziert
     lage: tuple | None = None   # (massstab, cos, sin, ost, nord, hoehe): lokal -> Karte
 
@@ -86,6 +113,53 @@ def _projektion(dreiecke):
     return shapely.union_all(polys), list(zip(polys, zmax))
 
 
+def _schraege(dreiecke):
+    """Dreiecke mit mehr als 3 und weniger als 85 Grad Neigung (Dachflächen, keine Wände und Decken)."""
+    n = np.cross(dreiecke[:, 1] - dreiecke[:, 0], dreiecke[:, 2] - dreiecke[:, 0])
+    laenge = np.linalg.norm(n, axis=1)
+    senkrecht = np.abs(n[:, 2])
+    return dreiecke[(senkrecht > 0.02) & (senkrecht > 0.087 * laenge) & (senkrecht < 0.9986 * laenge)]
+
+
+def flaeche_unter_schraege(schraegen, grundriss, z, hoehe) -> BaseGeometry:
+    """Teil des Grundrisses (lokal), über dem eine Schräge weniger als 'hoehe' über z liegt."""
+    grenze, teile = z + hoehe, []
+    if not len(schraegen):
+        return Polygon()
+    tief, hoch = schraegen[:, :, 2].min(axis=1), schraegen[:, :, 2].max(axis=1)
+    for dreieck in schraegen[(tief < grenze - 0.01) & (hoch > z + 0.3)]:
+        ecken = []
+        for a, b in zip(dreieck, np.roll(dreieck, -1, axis=0)):
+            if a[2] <= grenze:
+                ecken.append(a[:2])
+            if (a[2] - grenze) * (b[2] - grenze) < 0:
+                ecken.append((a + (b - a) * (grenze - a[2]) / (b[2] - a[2]))[:2])
+        if len(ecken) >= 3:
+            teile.append(Polygon(ecken))
+    return shapely.union_all([t for t in teile if t.area > 1e-6]).intersection(grundriss)
+
+
+def _bauteilname(e) -> str:
+    art = BAUTEILNAMEN.get(e.is_a(), e.is_a()[3:])
+    return f"{art} „{e.Name}“ ({e.is_a()})" if e.Name else f"{art} #{e.id()} ({e.is_a()})"
+
+
+def _hat_form(e, tiefe=0) -> bool:
+    """Hat das Bauteil selbst oder eines seiner Teile eine Geometrie?"""
+    if getattr(e, "Representation", None) is not None:
+        return True
+    return tiefe < 10 and any(_hat_form(t, tiefe + 1) for rel in (getattr(e, "IsDecomposedBy", None) or ())
+                              for t in rel.RelatedObjects)
+
+
+def _ahnen(e) -> list:
+    """Bauteile, zu denen dieses Teil gehört (Wand einer Wandschicht, Dach einer Dachfläche)."""
+    aus = []
+    while len(aus) < 10 and (e := ifcopenshell.util.element.get_aggregate(e)) is not None and e.is_a("IfcElement"):
+        aus.append(e)
+    return aus
+
+
 def _behaelter(element):
     """Geschoss und Gebäude eines Bauteils (auch über Aggregationen)."""
     geschoss = gebaeude = None
@@ -102,7 +176,7 @@ def _behaelter(element):
 
 def _lage(datei, faktor, versatz, modell):
     """Liefert (massstab, cos, sin, ost, nord, hoehe) oder None."""
-    umwandlungen = datei.by_type("IfcMapConversion") if datei.schema != "IFC2X3" else []
+    umwandlungen = datei.by_type("IfcMapConversion")
     if versatz is not None:
         ost, nord, drehung, hoehe = versatz
         if umwandlungen:
@@ -147,16 +221,60 @@ def _lage(datei, faktor, versatz, modell):
             mc.OrthogonalHeight * kartenfaktor)
 
 
-def lies_modell(pfad, versatz=None) -> Modell:
+def _oeffne(pfad, modell):
+    """Öffnet die IFC-Datei. ifcopenshell liest auch abgeschnittene und beschädigte Dateien, ohne es zu sagen."""
     try:
         with open(pfad, "rb") as f:
             kopf = f.read(64)
-        if b"ISO-10303-21" not in kopf:
-            raise ModellFehler(f"Keine IFC-Datei (STEP): {pfad}")
-        datei = ifcopenshell.open(str(pfad))
+            f.seek(max(0, f.seek(0, 2) - 4096))
+            ende = f.read()
     except OSError as e:
         raise ModellFehler(f"IFC-Datei kann nicht gelesen werden: {pfad} ({e.strerror or 'Lesefehler'})") from None
+    if b"ISO-10303-21" not in kopf:
+        raise ModellFehler(f"Keine IFC-Datei (STEP): {pfad}")
+    if not re.search(rb"END-ISO-10303-21\s*;", ende):
+        raise ModellFehler(f"Die IFC-Datei ist unvollständig, ihr Ende fehlt: {pfad}. Bitte noch einmal "
+                           "herunterladen oder neu exportieren.")
+    ifcopenshell.get_log()  # Meldungen früherer Dateien verwerfen
+    try:
+        datei = ifcopenshell.open(str(pfad))
+    except Exception:  # ifcopenshell wirft verschiedene Typen
+        raise ModellFehler(f"Die IFC-Datei ist beschädigt oder hat ein unbekanntes Format: {pfad}") from None
+    if not datei.schema.startswith("IFC4"):
+        raise ModellFehler(f"Das Modell hat das Format {datei.schema}, gelesen wird nur IFC4: {pfad}. Bitte im "
+                           "BIM-Programm als IFC4 exportieren.")
+    schaeden = re.findall(r"\[error\]", ifcopenshell.get_log(), re.I)
+    if schaeden:
+        grund = (f"Die IFC-Datei ist beschädigt, Angaben sind nicht lesbar oder fehlen ({len(schaeden)}). Bitte neu "
+                 "exportieren.")
+        modell.zweifel.append((ALLE, grund))
+        modell.warnungen.append(grund)
+    return datei
+
+
+def _zwischendecken(geschosse, hoehen, je_geschoss, gezaehlt, platten, schraegen, oberkante):
+    """Geschosse, in denen Decken ein weiteres, nicht angelegtes Geschoss abteilen."""
+    aus = []
+    belegt = [s for s in geschosse if je_geschoss[s.id()]]
+    for i, s in enumerate(belegt):
+        oben = hoehen[belegt[i + 1].id()] if i + 1 < len(belegt) else oberkante
+        flaeche = vereinige(je_geschoss[s.id()]).area
+        for z in sorted({round(d, 1) for _, d in platten.get(s.id(), [])}):
+            if z - hoehen[s.id()] < RAUMHOEHE or oben - z < RAUMHOEHE:
+                continue
+            decke = vereinige([g for g, d in platten[s.id()] if abs(d - z) < 0.3])
+            darueber = vereinige([g for g, u, o in gezaehlt if o >= z + RAUMHOEHE and u <= z + 1.0]).convex_hull
+            if min(decke.area, darueber.intersection(decke.convex_hull).area) < 0.3 * flaeche:
+                continue
+            if flaeche_unter_schraege(schraegen, decke, z, RAUMHOEHE).area < 0.4 * decke.area:
+                aus.append(s)
+                break
+    return aus
+
+
+def lies_modell(pfad, versatz=None) -> Modell:
     modell = Modell()
+    datei = _oeffne(pfad, modell)
     faktor = ifcopenshell.util.unit.calculate_unit_scale(datei)
     lage = _lage(datei, faktor, versatz, modell)
     einstellungen = ifcopenshell.geom.settings()
@@ -191,12 +309,26 @@ def lies_modell(pfad, versatz=None) -> Modell:
             modell.zweifel.append((ALLE, f"Unklar, ob das Geschoss '{s.Name}' oberirdisch ist "
                                          "(Property AboveGround fehlt)."))
 
+    ober_ids = [s for s in geschosse if oberirdisch[s.id()]]
     je_geschoss: dict = {s.id(): [] for s in geschosse}
-    alle, sonstige, gebaeude_mit_bauteilen = [], [], set()
-    bauteile_roh = []
-    hoechster, hat_hoehe, fehlerhaft = -math.inf, False, []
-    for e in datei.by_type("IfcElement"):
-        if any(e.is_a(k) for k in OHNE) or e.Representation is None:
+    durchgehend: dict = {s.id(): [] for s in geschosse}
+    alle, gebaeude_mit_bauteilen = [], set()
+    uebrige = []                    # (Art, Name, Grundriss, Geschoss) der nicht mitgezählten Bauteile
+    gezaehlt, platten = [], {}      # für die Suche nach Zwischendecken
+    bauteile_roh, schraegen = [], []
+    hoechster, hat_hoehe, fehlerhaft, ohne_form, gelaende = -math.inf, False, [], [], 0
+    elemente = list(datei.by_type("IfcElement"))
+    if datei.schema == "IFC4":  # IfcProxy ist kein IfcElement und fehlt ab IFC4X3
+        elemente += datei.by_type("IfcProxy")
+    for e in elemente:
+        if any(e.is_a(k) for k in OHNE):
+            continue
+        if any(e.is_a(k) for k in GELAENDE):
+            gelaende += _hat_form(e)
+            continue
+        if e.Representation is None:
+            if not _hat_form(e) and not any(e.is_a(k) for k in OEFFNUNG):
+                ohne_form.append(e)
             continue
         try:
             dreiecke = _dreiecke(e, einstellungen)
@@ -205,9 +337,14 @@ def lies_modell(pfad, versatz=None) -> Modell:
             continue
         unten, oben = dreiecke[:, :, 2].min(), dreiecke[:, :, 2].max()
         geschoss, gebaeude = _behaelter(e)
-        ist_dach = e.is_a("IfcRoof") or (e.is_a("IfcSlab") and ifcopenshell.util.element.get_predefined_type(e) == "ROOF")
-        ganz = ifcopenshell.util.element.get_aggregate(e)
-        ist_dach = ist_dach or (ganz is not None and ganz.is_a("IfcRoof"))
+        ahnen = _ahnen(e)
+        ist_dach = any(a.is_a("IfcRoof") or (a.is_a("IfcSlab")
+                                             and ifcopenshell.util.element.get_predefined_type(a) == "ROOF")
+                       for a in (e, *ahnen))
+        # Schichten einer Wand und Teile einer Vorhangfassade zählen wie das ganze Bauteil
+        zaehlt = not ist_dach and (
+            any(e.is_a(k) for k in UMRISS) or any(a.is_a("IfcCurtainWall") for a in ahnen)
+            or (e.is_a("IfcBuildingElementPart") and any(a.is_a(k) for a in ahnen for k in UMRISS)))
         if geschoss is not None:
             ueber = oberirdisch[geschoss.id()]
         else:
@@ -221,31 +358,74 @@ def lies_modell(pfad, versatz=None) -> Modell:
         if oben > hoechster:
             hoechster, hat_hoehe = float(oben), True
         modell.teile += stuecke
-        if ist_dach:
-            if oben - unten > 0.6:
-                modell.dach_geneigt = True
-            continue
-        if not ueber:
-            continue
-        if e.is_a("IfcPlate") or any(e.is_a(k) for k in UMRISS):
-            alle.append(grundriss)
-            if gebaeude is not None:
-                gebaeude_mit_bauteilen.add(gebaeude.id())
-            ziel = geschoss
-            if ziel is None:
-                tiefer = [s for s in geschosse if oberirdisch[s.id()] and hoehen[s.id()] <= unten + 0.5]
+        if ist_dach or any(e.is_a(k) for k in SCHRAEG):
+            schraegen.append(_schraege(dreiecke))
+        ziel = geschoss
+        if zaehlt:
+            if ziel is None and ueber:
+                tiefer = [s for s in ober_ids if hoehen[s.id()] <= unten + 0.5]
                 ziel = tiefer[-1] if tiefer else None
             if ziel is not None:
                 je_geschoss[ziel.id()].append(grundriss)
-        elif any(e.is_a(k) for k in SONSTIGE):
-            sonstige.append(grundriss)
+                if e.is_a("IfcSlab"):
+                    platten.setdefault(ziel.id(), []).append((grundriss, float(oben)))
+            for s in ober_ids:  # Wand über mehrere Geschosse, nur einem davon zugeordnet
+                if s != ziel and unten <= hoehen[s.id()] + 0.5 and oben >= hoehen[s.id()] + 1.0:
+                    durchgehend[s.id()].append(grundriss)
+            gezaehlt.append((grundriss, unten, oben))
+        if ueber and zaehlt:
+            alle.append(grundriss)
+            if gebaeude is not None:
+                gebaeude_mit_bauteilen.add(gebaeude.id())
+            continue
+        if not ueber:
+            hinauf = bool(ober_ids) and oben >= hoehen[ober_ids[0].id()] + 1.0
+            art = "andere" if hinauf else "unterirdisch"
+        else:
+            art = "dach" if ist_dach else "oeffnung" if any(e.is_a(k) for k in OEFFNUNG) else "andere"
+        uebrige.append((art, _bauteilname(e), grundriss, geschoss))
 
     if fehlerhaft:
         modell.zweifel.append((ALLE, "Geometrie nicht lesbar: " + ", ".join(fehlerhaft[:5])))
-    lokal = [Geschoss(s.Name or f"Geschoss {i + 1}", hoehen[s.id()], vereinige(je_geschoss[s.id()]),
-                      oberirdisch[s.id()]) for i, s in enumerate(geschosse)]
-    ober = [g for g in lokal if g.oberirdisch]
+    if ohne_form:
+        text = (f"Bauteile ohne Geometrie im Modell ({len(ohne_form)}), ihre Lage ist unbekannt: "
+                + ", ".join(_bauteilname(e) for e in ohne_form[:3]) + (" …" if len(ohne_form) > 3 else "."))
+        modell.warnungen.append(text)
+        if any(e.is_a("IfcBuildingElement") or e.is_a("IfcBuiltElement") for e in ohne_form):
+            modell.zweifel.append((ALLE, text))
+    if gelaende:
+        modell.warnungen.append(f"Gelände und Außenanlagen im Modell ({gelaende} Elemente) werden nicht "
+                                "berücksichtigt.")
+    modell.schraegen = np.concatenate(schraegen) if schraegen else modell.schraegen
     modell.oberkante = hoechster if hat_hoehe else 0.0
+
+    # Von den übrigen Bauteilen kann nur etwas ändern, was über den Umriss hinausragt.
+    umriss = vereinige(alle)
+    vorstehend: dict = {}
+    if uebrige:
+        formen = np.array([g for _, _, g, _ in uebrige], dtype=object)
+        zone = {weit: umriss.buffer(weit, join_style="mitre") for weit in (UEBERSTAND, UEBERSTAND_OEFFNUNG)}
+        for z in zone.values():
+            shapely.prepare(z)
+        drin = shapely.covered_by(formen, zone[UEBERSTAND])
+        for (art, name, g, geschoss), innen in zip(uebrige, drin):
+            if innen or g.difference(zone[UEBERSTAND_OEFFNUNG if art == "oeffnung" else UEBERSTAND]).area <= 0.01:
+                continue
+            art = "andere" if art == "oeffnung" else art
+            modell.uebergangen.append(Uebergangen(art, name, g))
+            if art == "andere" and geschoss is not None:
+                vorstehend.setdefault(geschoss.id(), []).append(g)
+
+    lokal = []
+    for i, s in enumerate(geschosse):
+        form = vereinige(je_geschoss[s.id()])
+        lokal.append(Geschoss(s.Name or f"Geschoss {i + 1}", hoehen[s.id()], form, oberirdisch[s.id()],
+                              hoehen[geschosse[i + 1].id()] if i + 1 < len(geschosse) else None, form,
+                              vereinige(durchgehend[s.id()]), vereinige(vorstehend.get(s.id(), []))))
+    ober = [g for g in lokal if g.oberirdisch]
+    for s in _zwischendecken(ober_ids, hoehen, je_geschoss, gezaehlt, platten, modell.schraegen, modell.oberkante):
+        modell.zweifel.append((GESCHOSSREGELN, f"Geschoss '{s.Name}' enthält Decken auf mehreren Höhen; "
+                                               "wahrscheinlich fehlt im Modell ein Geschoss (IfcBuildingStorey)."))
     for i, g in enumerate(ober):
         naechste = ober[i + 1].hoehe if i + 1 < len(ober) else modell.oberkante
         if g.umriss.is_empty and naechste - g.hoehe >= 2.0:
@@ -256,10 +436,8 @@ def lies_modell(pfad, versatz=None) -> Modell:
     if not ober:
         modell.zweifel.append((GESCHOSSREGELN, "Das Modell hat keine oberirdischen Geschosse (IfcBuildingStorey)."))
 
-    umriss = vereinige(alle)
-    anderes = vereinige(sonstige)
     if lage is None:
-        modell.geschosse, modell.umriss, modell.sonstiges = lokal, umriss, anderes
+        modell.geschosse, modell.umriss = lokal, umriss
         modell.bauteile = bauteile_roh
         return modell
     s, c, si, ost, nord, hoehe = lage
@@ -271,8 +449,10 @@ def lies_modell(pfad, versatz=None) -> Modell:
     modell.georeferenziert = True
     modell.lage = lage
     modell.bauteile = [(guid, nach_karte(g)) for guid, g in bauteile_roh]
-    modell.geschosse = [Geschoss(g.name, g.hoehe, nach_karte(g.umriss), g.oberirdisch) for g in lokal]
-    modell.umriss, modell.sonstiges = nach_karte(umriss), nach_karte(anderes)
+    modell.geschosse = [replace(g, umriss=nach_karte(g.umriss), durchgehend=nach_karte(g.durchgehend),
+                                daneben=nach_karte(g.daneben)) for g in lokal]
+    modell.uebergangen = [replace(u, grundriss=nach_karte(u.grundriss)) for u in modell.uebergangen]
+    modell.umriss = nach_karte(umriss)
     if modell.teile:
         polys = shapely.transform(np.array([p for p, _ in modell.teile]),
                                   lambda xy: xy @ np.array([[s * c, s * si], [-s * si, s * c]]) + [ost, nord])

@@ -19,9 +19,10 @@ KEIN_ERGEBNIS = ("Die Prüfung ist nicht gelaufen, es gibt kein Ergebnis. Ist bp
 QGIS_VARIABLEN = ("GDAL_DATA", "GDAL_DRIVER_PATH", "PROJ_LIB",
                   "PROJ_DATA", "GEOTIFF_CSV", "QT_PLUGIN_PATH", "SSL_CERT_FILE", "SSL_CERT_DIR")
 EXITCODES = {
-    0: "Kein Verstoß gefunden. Der Bericht und die Ebenen liegen im Ausgabeordner.",
+    0: "Alle Regeln geprüft und erfüllt. Der Bericht und die Ebenen liegen im Ausgabeordner.",
     1: "Verstöße gefunden. Der Bericht und die Ebenen liegen im Ausgabeordner.",
     2: "Fehler: Die Eingaben konnten nicht verarbeitet werden. Die Meldung steht im Protokoll.",
+    3: "Kein Verstoß gefunden, aber nicht alle Regeln sind prüfbar. Die Gründe stehen im Bericht im Ausgabeordner.",
 }
 
 
@@ -51,7 +52,7 @@ def baue_argumente(*, python, plan, ifc, grundstueck, ausgabe, versatz=None, gel
 
 
 def deute_exitcode(code: int) -> str:
-    """Klartext zum Exitcode von bplancheck (0 kein Verstoß, 1 Verstoß, 2 Fehler)."""
+    """Klartext zum Exitcode von bplancheck (0 alles erfüllt, 1 Verstoß, 2 Fehler, 3 nicht alles prüfbar)."""
     return EXITCODES.get(code, f"Unerwarteter Exitcode {code}. Das Protokoll enthält die Ausgabe.")
 
 
@@ -71,14 +72,16 @@ def saubere_umgebung(umgebung) -> dict:
 
 def deute_lauf(code: int, ausgabe, beginn: float) -> tuple:
     """(Text, gelungen). Python endet auch bei einem Absturz mit 1, darum zählt nur eine frische Ergebnisdatei."""
-    if code not in (0, 1):
+    if code not in (0, 1, 3):
         return deute_exitcode(code), False
     ergebnis = Path(ausgabe) / "ergebnis.json"
     # 2 s Spielraum: manche Dateisysteme speichern Zeiten nur grob
     if not ergebnis.is_file() or ergebnis.stat().st_mtime < beginn - 2:
         return KEIN_ERGEBNIS, False
     try:
-        status = [e["status"] for e in json.loads(ergebnis.read_text(encoding="utf-8"))["ergebnisse"]]
+        daten = json.loads(ergebnis.read_text(encoding="utf-8"))
+        status = [e["status"] for e in daten["ergebnisse"]]
+        vorbehalte = "; ".join(daten.get("vorbehalte", []))
     except (OSError, ValueError, KeyError, TypeError):
         return KEIN_ERGEBNIS, False
     verletzt, offen = status.count("verletzt"), status.count("nicht_pruefbar")
@@ -87,7 +90,8 @@ def deute_lauf(code: int, ausgabe, beginn: float) -> tuple:
         teile.append(f"{verletzt} verletzt")
     if offen:
         teile.append(f"{offen} nicht prüfbar")
-    return ", ".join(teile) + ". Einzelheiten stehen im Bericht im Ausgabeordner.", True
+    achtung = f" Achtung: {vorbehalte}." if vorbehalte else ""
+    return f"{', '.join(teile)}.{achtung} Einzelheiten stehen im Bericht im Ausgabeordner.", True
 
 
 def neuer_laufordner(basis) -> Path:

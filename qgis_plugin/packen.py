@@ -1,4 +1,4 @@
-"""Erzeugt das ZIP für „Aus ZIP installieren“ in QGIS: Ordner bplancheck_qgis/ ohne __pycache__.
+"""Erzeugt das ZIP für „Aus ZIP installieren“ in QGIS: Ordner bplancheck_qgis/ mit LICENSE, ohne __pycache__.
 
 Aufruf: python packen.py [ziel.zip]   (Standard: qgis_plugin/dist/bplancheck_qgis.zip)
 """
@@ -18,6 +18,7 @@ def packen(ziel=None) -> Path:
             if not datei.is_file() or "__pycache__" in datei.parts or datei.suffix == ".pyc":
                 continue
             z.write(datei, f"bplancheck_qgis/{datei.relative_to(PLUGIN).as_posix()}")
+        z.write(HIER.parent / "LICENSE", "bplancheck_qgis/LICENSE")
     return ziel
 
 

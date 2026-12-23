@@ -28,7 +28,7 @@ def zahl(wert, nachkommastellen: int = 2, einheit: str = "") -> str:
 
 def deutsch(text: str) -> str:
     """Punkt-Dezimalzahlen aus den Rechenwegen auf deutsche Schreibweise umstellen (Datumsangaben bleiben)."""
-    return re.sub(r"(?<![\d.])(\d+)\.(\d+)(?!\.\d)", r"\1,\2", text or "")
+    return re.sub(r"(?<![\d.])(\d+)\.(\d+)(?!\d|\.\d)", r"\1,\2", text or "")
 
 
 def nachkommastellen(einheit: str) -> int:
@@ -53,6 +53,7 @@ class Auswertung:
     bauteile: list               # (IfcGuid, Grundriss) im Planbezugssystem
     handeingaben: dict = field(default_factory=dict)  # Regel -> Texte
     warnungen: list = field(default_factory=list)
+    vorbehalte: list = field(default_factory=list)    # Kurztexte: gilt trotz Urteil nicht als geprüft
     datum: date = field(default_factory=date.today)
     version: str = __version__
 
@@ -77,6 +78,9 @@ class Auswertung:
 
     @property
     def gesamturteil(self) -> str:
+        return self._urteil() + (f" Achtung: {'; '.join(self.vorbehalte)}." if self.vorbehalte else "")
+
+    def _urteil(self) -> str:
         v, o = self.verletzt, self.nicht_pruefbar
         if v:
             text = f"Verstoß gefunden: {v} {'Regel' if v == 1 else 'Regeln'} verletzt"
@@ -97,7 +101,7 @@ def _in_plan(geometrie, crs, plan_crs):
 
 
 def erstelle(plan, modell, grundstueck, ergebnisse, optionen, *, modell_datei, grundstueck_datei,
-             warnungen, handeingaben=None) -> Auswertung:
+             warnungen, handeingaben=None, vorbehalte=()) -> Auswertung:
     """Baut die Auswertung. grundstueck ist ein Grundstueck-Objekt (geometrie, crs)."""
     handeingaben = handeingaben or {}
     for e in ergebnisse:
@@ -110,7 +114,7 @@ def erstelle(plan, modell, grundstueck, ergebnisse, optionen, *, modell_datei, g
     return Auswertung(plan=plan, modell=modell, grundstueck=grund, grundstueck_crs=plan.crs,
                       ergebnisse=ergebnisse, optionen=optionen, modell_datei=modell_datei,
                       grundstueck_datei=grundstueck_datei, umriss=umriss, bauteile=bauteile,
-                      handeingaben=handeingaben, warnungen=list(warnungen))
+                      handeingaben=handeingaben, warnungen=list(warnungen), vorbehalte=list(vorbehalte))
 
 
 def status_wort(status: str) -> str:

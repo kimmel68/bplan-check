@@ -17,9 +17,16 @@ from bplancheck.regeln import Optionen, pruefe
 from bplancheck.xplan import PlanFehler, lies_plan
 
 WURZEL = Path(__file__).resolve().parents[1]
-PLAENE = WURZEL / "testdaten" / "bplaene"
 E0, N0 = 500000.0, 5900000.0
 REGELN = ["baugrenze", "baulinie", "grz", "gfz", "vollgeschosse", "gebaeudehoehe"]
+
+
+def echter_plan(name):
+    """Die echten Pläne liegen nicht im Repository (testdaten/QUELLEN.md)."""
+    pfad = WURZEL / "testdaten" / "bplaene" / f"{name}.gml"
+    if not pfad.is_file():
+        pytest.skip(f"{pfad.name} fehlt, Bezug: testdaten/QUELLEN.md")
+    return pfad
 
 
 def ring(x0, y0, x1, y1):
@@ -77,7 +84,9 @@ ALLES_GUT = dict.fromkeys(REGELN, "erfuellt")
 @pytest.mark.parametrize("datei,uebf,bg", [("BPlan001_5-2", 15, 4), ("BPlan001_5-3", 17, 8),
                                            ("BPlan003_6-0", 7, 2), ("BPlan004_6-0", 7, 2)])
 def test_k1_plaene(datei, uebf, bg):
-    plan = lies_plan(PLAENE / f"{datei}.gml")
+    plan = lies_plan(echter_plan(datei))
+    assert not plan.zweifel and not plan.vorbehalte and not plan.ungueltig
+    assert not any(f.vorbehalte for f in plan.uebf + plan.baugebiete + plan.baulinien)
     assert (len(plan.uebf), len(plan.baugebiete)) == (uebf, bg)
     assert plan.crs == "EPSG:25832" and not plan.fehler
     for f in plan.uebf + plan.baugebiete:
@@ -88,7 +97,7 @@ def test_k1_plaene(datei, uebf, bg):
 
 
 def test_k1_gauss_flaeche():
-    pfad = PLAENE / "BPlan003_6-0.gml"
+    pfad = echter_plan("BPlan003_6-0")
     ns = {"gml": "http://www.opengis.net/gml/3.2"}
     baum = etree.parse(str(pfad))
     for el in baum.getroot().iter("{*}BP_UeberbaubareGrundstuecksFlaeche"):
@@ -197,12 +206,12 @@ def cli(*args, cwd):
 
 
 def test_k8_beispiel_ueber_cli(tmp_path):
-    plan = PLAENE / "BPlan003_6-0.gml"
+    plan = echter_plan("BPlan003_6-0")
     demo = tmp_path / "Dem o ä"
     r = cli("beispiel", demo, "--plan", plan, cwd=tmp_path)
     assert r.returncode == 0, r.stderr
     assert (demo / "passend.ifc").is_file() and (demo / "falsch.ifc").is_file()
-    for name, code in (("passend", 0), ("falsch", 1)):
+    for name, code in (("passend", 3), ("falsch", 1)):  # der Plan hat keine Baulinie: nicht alles prüfbar
         aus = tmp_path / f"aus {name}"
         r = cli("pruefe", "--plan", plan, "--ifc", demo / f"{name}.ifc",
                 "--grundstueck", demo / "grundstueck.geojson", "--ausgabe", aus, cwd=tmp_path)

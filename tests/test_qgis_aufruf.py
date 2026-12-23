@@ -55,9 +55,10 @@ def test_optionen_werden_als_eigene_argumente_angehaengt():
 
 
 def test_exitcodes_werden_gedeutet():
-    texte = {aufruf.deute_exitcode(c) for c in (0, 1, 2)}
-    assert len(texte) == 3
+    texte = {aufruf.deute_exitcode(c) for c in (0, 1, 2, 3)}
+    assert len(texte) == 4
     assert "Fehler" in aufruf.deute_exitcode(2)
+    assert "erfüllt" in aufruf.deute_exitcode(0) and "nicht alle Regeln" in aufruf.deute_exitcode(3)
 
 
 def test_aufruf_hat_keine_qgis_importe():
@@ -88,6 +89,7 @@ def test_packen_erzeugt_zip_mit_plugin_ordner(tmp_path):
         namen = z.namelist()
     assert "bplancheck_qgis/metadata.txt" in namen
     assert "bplancheck_qgis/plugin.py" in namen
+    assert "bplancheck_qgis/LICENSE" in namen
     assert not any("__pycache__" in n for n in namen)
 
 
@@ -127,8 +129,15 @@ def test_altes_ergebnis_zaehlt_nicht(tmp_path):
 
 def test_nicht_pruefbar_wird_genannt(tmp_path):
     _ergebnis(tmp_path, "erfuellt", "nicht_pruefbar", "nicht_pruefbar")
-    text, gelungen = aufruf.deute_lauf(0, tmp_path, time.time())
+    text, gelungen = aufruf.deute_lauf(3, tmp_path, time.time())
     assert gelungen and "1 von 3 Regeln erfüllt" in text and "2 nicht prüfbar" in text
+
+
+def test_vorbehalt_steht_im_dialog(tmp_path):
+    (tmp_path / "ergebnis.json").write_text(
+        json.dumps({"ergebnisse": [{"status": "erfuellt"}], "vorbehalte": ["Plan noch nicht in Kraft"]}),
+        encoding="utf-8")
+    assert "Achtung: Plan noch nicht in Kraft." in aufruf.deute_lauf(0, tmp_path, time.time())[0]
 
 
 def test_enums_gelten_in_qt5_und_qt6():
