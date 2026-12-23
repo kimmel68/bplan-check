@@ -29,6 +29,7 @@ Nicht belegt: Gebäudemodelle aus echten CAD-Programmen, die fachliche Richtigke
 | Grundfläche laut Bericht und laut CAD-Programm | |
 | Geschossfläche laut Bericht und laut CAD-Programm | |
 | Höhe der Oberkante laut Bericht und laut CAD-Programm | |
+| Zahl der Vollgeschosse laut Bericht und laut Bauantrag | |
 | Welche Regel steht auf „nicht prüfbar“, und ist der Grund verständlich? | |
 
 Bestanden: Lage stimmt, Flächen weichen höchstens 1 % ab, Höhe höchstens 5 cm, kein „erfüllt“ bei einer Regel, die das Gebäude verletzt.

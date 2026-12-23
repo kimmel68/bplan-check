@@ -87,6 +87,9 @@ Häufige Gründe für „nicht prüfbar“:
 - Ein Dach, ein Keller oder ein anderes nicht mitgezähltes Bauteil ragt über die Baugrenze.
 - Ein Geschoss liegt unter einem geneigten Dach und entscheidet über die Zahl der Vollgeschosse. Das regelt das
   Landesrecht; mit `--vollgeschosse` lässt sich die Zahl vorgeben.
+- Das Modell hat dicht übereinander liegende Ebenen (eigene Ebene für die Decke, Podest, Galerie, versetzte Geschosse)
+  und die Zahl der Vollgeschosse hängt davon ab, wie man sie zählt. Auch hier hilft `--vollgeschosse`.
+- Das Modell enthält mehrere verschiedene Lagen oder ein verschobenes Koordinatensystem.
 - Ein Teil des Gebäudes tritt von der Baulinie zurück oder kragt nur in einem Geschoss bis zu ihr aus.
 - Die Festsetzung gilt laut Plan nur unter der Erde, nur für bestimmte Geschosse, befristet oder fällt künftig weg.
 - Der Plan ist laut Datei ganz oder teilweise außer Kraft oder wurde durch einen anderen Plan geändert. Dann gilt keine

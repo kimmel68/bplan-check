@@ -395,6 +395,26 @@ def _gefuellt(g):
                               if p.geom_type == "Polygon" and not p.is_empty])
 
 
+def _uebereinander(a, b):
+    """Liegen zwei Geschosse übereinander? Eine gemeinsame Wand zählt nicht."""
+    a, b = _gefuellt(a.umriss), _gefuellt(b.umriss)
+    return a.intersection(b).area > 0.1 * min(a.area, b.area)
+
+
+def _freie_hoehen(ober, oberkante, mindest):
+    """Höhe jedes Geschosses bis zur nächsten Ebene darüber, die selbst hoch genug für ein Vollgeschoss ist.
+
+    So zählen Podeste und eigene Ebenen für Decken oder Rohböden nicht als Ende des Geschosses, und bei
+    versetzten Geschossen endet es nicht an der Ebene nebenan.
+    """
+    frei = [0.0] * len(ober)
+    for i in reversed(range(len(ober))):
+        darueber = next((h.hoehe for j, h in enumerate(ober[i + 1:], i + 1)
+                         if frei[j] >= mindest and _uebereinander(ober[i], h)), oberkante)
+        frei[i] = darueber - ober[i].hoehe
+    return frei
+
+
 def _vollgeschosse_zaehlen(x):
     """(Liste (Geschoss, ist Vollgeschoss, Grund für Zweifel oder None), Rechenweg)."""
     ober = [g for g in x.oberirdisch if g.umriss.area > 0]
@@ -404,10 +424,13 @@ def _vollgeschosse_zaehlen(x):
         return ([(g, i in groesste, None) for i, g in enumerate(ober)],
                 f"Vollgeschosse vorgegeben (Option vollgeschosse = {n})")
     liste, texte = [], []
+    frei = _freie_hoehen(ober, x.modell.oberkante, mindest)
     for i, g in enumerate(ober):
         hoch = (ober[i + 1].hoehe if i + 1 < len(ober) else x.modell.oberkante) - g.hoehe
         flaeche, grund = g.umriss.area, None
-        gross_genug = i == 0 or flaeche >= anteil * ober[i - 1].umriss.area - 0.01
+        darunter = next((ober[j] for j in reversed(range(i))
+                         if frei[j] >= mindest and _uebereinander(ober[j], g)), None)
+        gross_genug = darunter is None or flaeche >= anteil * darunter.umriss.area - 0.01
         voll = hoch >= mindest and gross_genug
         if voll:
             niedrig = flaeche_unter_schraege(x.modell.schraegen, g.lokal, g.hoehe, x.opt.vollgeschoss_hoehe).area
@@ -418,11 +441,10 @@ def _vollgeschosse_zaehlen(x):
         elif hoch >= mindest and i + 1 < len(ober):
             grund = (f"Geschoss '{g.name}' ist deutlich kleiner als das darunter, aber nicht das oberste. Ob es als "
                      "Vollgeschoss zählt, regelt das Landesrecht.")
-        elif gross_genug and hoch < mindest:
-            weit = next((h.hoehe for h in ober[i + 1:] if h.umriss.area >= anteil * flaeche), x.modell.oberkante)
-            if weit - g.hoehe >= mindest:
-                grund = (f"Über Geschoss '{g.name}' liegt schon in {hoch:.2f} m Höhe ein kleineres Geschoss. Ob "
-                         f"'{g.name}' als Vollgeschoss zählt, ist unklar.")
+        elif hoch < mindest <= frei[i]:
+            grund = (f"Schon {hoch:.2f} m über Geschoss '{g.name}' liegt die Ebene '{ober[i + 1].name}' (Podest, Galerie, "
+                     f"eigene Ebene für eine Decke oder versetztes Geschoss). Ob '{g.name}' als Vollgeschoss zählt, "
+                     "ist unklar; die Zahl der Vollgeschosse lässt sich vorgeben.")
         liste.append((g, voll, grund))
         texte.append(f"{g.name}: Höhe {hoch:.2f} m, {flaeche:.2f} m² -> "
                      f"{'Vollgeschoss' if voll else 'kein Vollgeschoss'}{' (unsicher)' if grund else ''}")
@@ -466,6 +488,9 @@ def _gfz(x):
         sperre = "Vorgegebene Zahl der Vollgeschosse ist grösser als die Zahl der modellierten Geschosse."
     erg = _verhaeltnis(x, "gfz", "GFZ", "GF", ist, moeglich, hinweise, sperre)
     erg.rechenweg = f"{erg.rechenweg} [{weg}]"
+    if erg.status == ERFUELLT and zu_wenig:
+        erg.hinweise.insert(0, f"Nicht jedes Geschoss ließ sich sicher einordnen. Zählen alle unsicheren mit, sind es "
+                               f"höchstens {moeglich[-1][0]:.2f} m² Geschossfläche; auch dann ist die Regel erfüllt.")
     return erg
 
 
@@ -491,12 +516,13 @@ def _grz(x):
 def _vollgeschosse(x):
     liste, weg = _vollgeschosse_zaehlen(x)
     n_vorgabe = x.opt.vollgeschosse
-    ergebnisse, gruende = [], []  # (status, ist, soll, text, fläche)
+    ergebnisse, gruende, je_nachdem = [], [], []  # ergebnisse: (status, ist, soll, text, fläche)
     familie = ("Z", "Zzwingend", "Zmin", "Zmax")
     for flaeche, u, b in x.stuecke_mit(familie):
         w = x.werte(u, b, familie)
         x.nutze("vollgeschosse", x.quelle(u, b, familie))
-        hier = [(voll, grund) for g, voll, grund in liste if g.umriss.intersection(flaeche).area > 0.5]
+        getroffen = [(g, voll, grund) for g, voll, grund in liste if g.umriss.intersection(flaeche).area > 0.5]
+        hier = [(voll, grund) for _, voll, grund in getroffen]
         n = n_vorgabe if n_vorgabe is not None else sum(1 for voll, _ in hier if voll)
         if not w:
             ergebnisse.append((OFFEN, n, None, f"{n} Vollgeschosse, für diesen Teil keine Festsetzung", None))
@@ -511,11 +537,23 @@ def _vollgeschosse(x):
         def verstoss(zahl):
             return any(zahl > o for o in oben) or zahl != w.get("Zzwingend", zahl) or zahl < w.get("Zmin", zahl)
         status = VERLETZT if verstoss(n) else ERFUELLT
-        moeglich = range(n - sum(1 for voll, grund in hier if voll and grund),
-                         n + sum(1 for voll, grund in hier if not voll and grund) + 1)
+        wenigstens = n - sum(1 for voll, grund in hier if voll and grund)
+        zweifel = [grund for _, grund in hier if grund]
+        if n_vorgabe is None:
+            # Versetzte Geschosse nebeneinander: Übereinander liegen weniger, als es Ebenen gibt.
+            sicher = [g for g, voll, grund in getroffen if voll and not grund]
+            stapel = min((sum(1 for h in sicher if h is g or _uebereinander(g, h)) for g in sicher), default=0)
+            if stapel < len(sicher):
+                wenigstens = min(wenigstens, stapel)
+                zweifel.append("Im Modell liegen Geschosse auf verschiedenen Höhen nebeneinander. Wie viele Vollgeschosse "
+                               "das Gebäude hat, ist daraus nicht eindeutig; die Zahl lässt sich vorgeben.")
+        moeglich = range(wenigstens, n + sum(1 for voll, grund in hier if not voll and grund) + 1)
         if any(verstoss(k) != verstoss(n) for k in moeglich):
             status = OFFEN
-            gruende += [grund for _, grund in hier if grund and grund not in gruende]
+            gruende += [grund for grund in zweifel if grund not in gruende]
+        elif len(moeglich) > 1:
+            je_nachdem.append(f"Nicht jedes Geschoss ließ sich sicher einordnen: Je nach Zählweise sind es "
+                              f"{max(moeglich[0], 0)} bis {moeglich[-1]} Vollgeschosse, das Urteil bleibt gleich.")
         extra = {k: max((q.werte.get(k, 0) for q in (u, b) if q is not None), default=0)
                  for k in ("Z_Ausn", "Z_Staffel", "Z_Dach")}
         mehr = max(extra["Z_Ausn"], min(oben, default=0) + extra["Z_Staffel"] + extra["Z_Dach"]) if oben else 0
@@ -526,7 +564,8 @@ def _vollgeschosse(x):
         soll = w.get("Zzwingend", min(oben) if oben else w.get("Zmin"))
         ergebnisse.append((status, n, soll, f"{n} Vollgeschosse, {', '.join(teile)}", flaeche))
     return _zusammen("vollgeschosse", ergebnisse, "Vollgeschosse", weg,
-                     ["Die Vollgeschoss-Definition ist Landesrecht (Optionen vollgeschoss_hoehe, "
+                     [*dict.fromkeys(je_nachdem),
+                      "Die Vollgeschoss-Definition ist Landesrecht (Optionen vollgeschoss_hoehe, "
                       "vollgeschoss_anteil). Ob Kellergeschosse über das Gelände ragen, wird nicht geprüft."], gruende)
 
 

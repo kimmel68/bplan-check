@@ -174,6 +174,22 @@ def _behaelter(element):
     return geschoss, gebaeude
 
 
+def _umwandlung(m):
+    """Lage und Zielsystem einer IfcMapConversion zum Vergleichen."""
+    x, y = m.XAxisAbscissa, m.XAxisOrdinate
+    return (round(m.Eastings, 4), round(m.Northings, 4), round(m.OrthogonalHeight, 4),
+            round(math.atan2(y or 0.0, 1.0 if x is None else x), 7), 1.0 if m.Scale is None else m.Scale,
+            m.TargetCRS and m.TargetCRS.Name)
+
+
+def _verschoben(kontext):
+    """Liegt der Nullpunkt des Kontexts nicht im Ursprung, oder ist er gedreht?"""
+    platz = kontext.WorldCoordinateSystem
+    if platz is None or not platz.is_a("IfcAxis2Placement3D"):
+        return False
+    return not np.allclose(ifcopenshell.util.placement.get_axis2placement(platz), np.eye(4), atol=1e-6)
+
+
 def _lage(datei, faktor, versatz, modell):
     """Liefert (massstab, cos, sin, ost, nord, hoehe) oder None."""
     umwandlungen = datei.by_type("IfcMapConversion")
@@ -188,6 +204,14 @@ def _lage(datei, faktor, versatz, modell):
         modell.warnungen.append("Modell ist nicht georeferenziert (IfcMapConversion fehlt).")
         return None
     mc = umwandlungen[0]
+    if any(_umwandlung(m) != _umwandlung(mc) for m in umwandlungen[1:]):
+        modell.warnungen.append("Modell ist nicht sicher georeferenziert: Es enthält mehrere verschiedene Lagen "
+                                "(IfcMapConversion).")
+        return None
+    if any(_verschoben(k) for k in datei.by_type("IfcGeometricRepresentationContext", include_subtypes=False)):
+        modell.warnungen.append("Modell ist nicht sicher georeferenziert: Sein Koordinatensystem "
+                                "(WorldCoordinateSystem) ist verschoben oder gedreht.")
+        return None
     crs = mc.TargetCRS
     if crs is None or not crs.is_a("IfcProjectedCRS"):
         modell.warnungen.append("Modell ist nicht georeferenziert (IfcProjectedCRS fehlt).")

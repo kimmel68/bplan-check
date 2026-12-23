@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 
+import ifcopenshell
 import pytest
 
 from beispielwelt import grundstueck_geojson, haus, hoehe_xml, kasten, objekt_xml, ring, schreibe_plan
@@ -193,6 +194,78 @@ def test_fehlendes_geschoss_im_modell_faellt_auf(tmp_path):
     ohne_og = [("EG", 0, [*kasten(RECHTECK, 6), ("IfcSlab", RECHTECK, 2.8, 0.2)])]
     assert pruefung(tmp_path, ohne_og, z="<x:Z>1</x:Z>").regel["vollgeschosse"].status == "nicht_pruefbar"
     assert alles_erfuellt(pruefung(tmp_path, [("EG", 0, kasten(RECHTECK, 6))], z="<x:Z>1</x:Z>"))
+
+
+# P1-102
+@pytest.mark.parametrize("art", ["zwei_lagen", "verschoben"])
+def test_mehrdeutige_lage_im_modell(tmp_path, art):
+    plan, ifc, gs = eingaben(tmp_path)
+    f = ifcopenshell.open(str(ifc))
+    if art == "zwei_lagen":
+        m = f.by_type("IfcMapConversion")[0]
+        f.create_entity("IfcMapConversion", m.SourceCRS, m.TargetCRS, m.Eastings + 20, m.Northings,
+                        m.OrthogonalHeight, m.XAxisAbscissa, m.XAxisOrdinate, m.Scale)
+    else:
+        kontext = f.by_type("IfcGeometricRepresentationContext", include_subtypes=False)[0]
+        kontext.WorldCoordinateSystem = f.create_entity(
+            "IfcAxis2Placement3D", f.create_entity("IfcCartesianPoint", (15.0, 0.0, 0.0)))
+    f.write(str(ifc))
+    lauf = fuehre_aus(plan, ifc, gs, tmp_path / "aus", nur_json=True)
+    status = {e.regel: e.status for e in lauf.ergebnisse}
+    assert status["baugrenze"] == status["baulinie"] == status["gebaeudehoehe"] == "nicht_pruefbar"
+    assert any("nicht sicher georeferenziert" in w for w in lauf.warnungen)
+
+
+def _zwei_haelften(versatz, geschosse=2, hoch=3):
+    links, rechts = (6, 5, 10, 13), (10, 5, 14, 13)
+    return sorted(((f"{seite} {i}", i * hoch + dz, kasten(teil)) for i in range(geschosse)
+                   for seite, dz, teil in (("links", 0, links), ("rechts", versatz, rechts))), key=lambda g: g[1])
+
+
+ZUSATZEBENEN = {
+    "decke": ("Decke EG", 2.2, [("IfcSlab", RECHTECK, 0, 0.2)]),
+    "rohboden": ("OK Rohboden", 2.9, [("IfcSlab", RECHTECK, 0, 0.1)]),
+    "podest": ("Podest", 1.5, [("IfcSlab", (6, 5, 8, 7), 0, 0.2)])}
+
+
+# P1-101: Eine zusätzliche Ebene darf aus zwei Vollgeschossen nicht still eines machen.
+@pytest.mark.parametrize("ebene", ["decke", "podest"])
+def test_zusaetzliche_ebene_macht_die_zaehlung_unsicher(tmp_path, ebene):
+    haus_ = [ZWEI[0], ZUSATZEBENEN[ebene], ZWEI[1]]
+    lauf = pruefung(tmp_path, haus_, z="<x:Z>1</x:Z>")
+    assert offen(lauf) == {"vollgeschosse"}
+    assert "Schon" in lauf.regel["vollgeschosse"].hinweise[0]
+    zwei = pruefung(tmp_path, haus_)
+    assert alles_erfuellt(zwei)  # Z = 2 passt in jeder Zählweise, der Bericht nennt sie
+    assert "1 bis 2 Vollgeschosse" in zwei.regel["vollgeschosse"].hinweise[0]
+    assert "höchstens" in zwei.regel["gfz"].hinweise[0]
+    vorgegeben = pruefung(tmp_path, haus_, {"vollgeschosse": 2}, z="<x:Z>1</x:Z>")
+    assert vorgegeben.regel["vollgeschosse"].status == "verletzt"
+
+
+def test_rohboden_als_eigene_ebene_aendert_nichts(tmp_path):
+    haus_ = [ZWEI[0], ZUSATZEBENEN["rohboden"], ZWEI[1]]
+    assert pruefung(tmp_path, haus_, z="<x:Z>1</x:Z>").regel["vollgeschosse"].status == "verletzt"
+    assert alles_erfuellt(pruefung(tmp_path, haus_))
+
+
+@pytest.mark.parametrize("versatz", [0.5, 1.0, 1.4, 2.5])
+def test_versetzte_geschosse_werden_nicht_falsch_gezaehlt(tmp_path, versatz):
+    zwei = pruefung(tmp_path, _zwei_haelften(versatz))  # richtig wären zwei Vollgeschosse, der Plan erlaubt zwei
+    assert zwei.regel["vollgeschosse"].status == "nicht_pruefbar"
+    assert zwei.regel["gfz"].status != "verletzt"  # 128 m² auf 400 m², höchstens 0,5
+    eins = pruefung(tmp_path, _zwei_haelften(versatz), z="<x:Z>1</x:Z>")
+    assert eins.regel["vollgeschosse"].status != "erfuellt"
+    drei = pruefung(tmp_path, _zwei_haelften(versatz, 3), z="<x:Z>1</x:Z>")
+    assert drei.regel["vollgeschosse"].status != "erfuellt"
+
+
+def test_versetzte_geschosse_zaehlen_zur_gfz(tmp_path):
+    grenze = "<x:GFZ>0.2</x:GFZ>"
+    assert "128.00" in pruefung(tmp_path, ZWEI).regel["gfz"].rechenweg
+    for versatz in (0.5, 1.4):
+        lauf = pruefung(tmp_path, _zwei_haelften(versatz), gfz=grenze)
+        assert lauf.regel["gfz"].status != "erfuellt"
 
 
 def test_ueberhang_an_der_baulinie(tmp_path):
