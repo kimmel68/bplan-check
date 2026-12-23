@@ -1,0 +1,13 @@
+[general]
+name=B-Plan-Check
+qgisMinimumVersion=3.28
+description=Prüft ein IFC-Gebäudemodell gegen einen XPlanGML-Bebauungsplan und legt Verstöße als Ebenen ab.
+about=Die Prüfung läuft im Python, das in den Einstellungen steht (mit installiertem bplancheck). Ergebnisse: Bericht (HTML und PDF), GeoPackage mit Ebenen und Stilen, BCF für das BIM-Programm. Technische Vorprüfung, keine rechtsverbindliche Auskunft. In QGIS selbst noch nicht getestet.
+version=0.1.0
+author=B-Plan-Check-Projekt
+repository=
+tracker=
+homepage=
+tags=bebauungsplan,xplanung,ifc,bim,baurecht
+license=GPL-3.0-or-later
+experimental=True

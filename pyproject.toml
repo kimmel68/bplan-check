@@ -8,13 +8,20 @@ version = "0.1.0"
 description = "Prueft ein IFC4-Gebaeudemodell gegen einen XPlanGML-Bebauungsplan"
 requires-python = ">=3.10"
 license = { text = "GPL-3.0-or-later" }
-dependencies = ["ifcopenshell", "shapely>=2", "pyproj", "lxml", "numpy"]
+dependencies = ["ifcopenshell", "shapely>=2", "pyproj", "lxml", "numpy", "geopandas", "pyogrio",
+    "matplotlib", "reportlab"]
+
+[project.optional-dependencies]
+test = ["pytest"]
 
 [project.scripts]
 bplancheck = "bplancheck.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+bplancheck = ["beispieldaten/*.gml"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

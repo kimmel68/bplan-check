@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+import shutil
 from pathlib import Path
 
 import ifcopenshell
@@ -161,3 +162,33 @@ def _herausragend(rechteck, winkel, überbaubar, erlaubt):
             if erlaubt.contains(neu) and neu.difference(überbaubar).area > 5:
                 return neu
     return None
+
+
+# ---------------------------------------------------------------- Beispiel aus dem Paket
+
+PAKET_PLAN = Path(__file__).resolve().parent / "beispieldaten" / "beispielplan.gml"
+PAKET_E0, PAKET_N0, PAKET_BASIS = 500000.0, 5900000.0, 100.0
+
+
+def _rechteck(x0, y0, x1, y1):
+    """Ecken gegen den Uhrzeigersinn, Koordinaten relativ zum Ursprung des Pakets."""
+    return [(PAKET_E0 + x0, PAKET_N0 + y0), (PAKET_E0 + x1, PAKET_N0 + y0),
+            (PAKET_E0 + x1, PAKET_N0 + y1), (PAKET_E0 + x0, PAKET_N0 + y1)]
+
+
+def erzeuge_beispiel_paket(ordner) -> Path:
+    """Schreibt passend.ifc, falsch.ifc, grundstueck.geojson und den Beispielplan.
+
+    Die Maße sind von Hand festgelegt (siehe Kopf von beispieldaten/beispielplan.gml):
+    passend 2 Geschosse zu 3 m auf 6..18 x 8..18 m, falsch 3 Geschosse zu 4 m auf 6..30 x 10..28 m.
+    """
+    ordner = Path(ordner)
+    ordner.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(PAKET_PLAN, ordner / "beispielplan.gml")
+    erzeuge_quader(ordner / "passend.ifc", _rechteck(6, 8, 18, 18), 2, 3.0, PAKET_BASIS)
+    erzeuge_quader(ordner / "falsch.ifc", _rechteck(6, 10, 30, 28), 3, 4.0, PAKET_BASIS)
+    daten = {"type": "Feature", "properties": {"hinweis": "Beispielgrundstueck"},
+             "crs": {"type": "name", "properties": {"name": "urn:ogc:def:crs:EPSG::25832"}},
+             "geometry": mapping(Polygon(_rechteck(0, 0, 30, 30)))}
+    (ordner / "grundstueck.geojson").write_text(json.dumps(daten), encoding="utf-8")
+    return ordner

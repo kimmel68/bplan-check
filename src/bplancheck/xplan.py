@@ -30,6 +30,7 @@ class Flaeche:
     id: str
     geometrie: BaseGeometry
     werte: dict
+    handwerte: set = field(default_factory=set)  # Werte, die über --festsetzungen ergänzt wurden
 
 
 @dataclass

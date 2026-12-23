@@ -52,6 +52,8 @@ class Modell:
     teile: list = field(default_factory=list)     # (Grundriss, Oberkante lokal) je Dreieck
     sonstiges: BaseGeometry = field(default_factory=Polygon)
     dach_geneigt: bool = False
+    bauteile: list = field(default_factory=list)  # (IfcGuid, Grundriss); Karte wenn georeferenziert
+    lage: tuple | None = None   # (massstab, cos, sin, ost, nord, hoehe): lokal -> Karte
 
 
 def vereinige(geometrien) -> BaseGeometry:
@@ -191,6 +193,7 @@ def lies_modell(pfad, versatz=None) -> Modell:
 
     je_geschoss: dict = {s.id(): [] for s in geschosse}
     alle, sonstige, gebaeude_mit_bauteilen = [], [], set()
+    bauteile_roh = []
     hoechster, hat_hoehe, fehlerhaft = -math.inf, False, []
     for e in datei.by_type("IfcElement"):
         if any(e.is_a(k) for k in OHNE) or e.Representation is None:
@@ -213,6 +216,8 @@ def lies_modell(pfad, versatz=None) -> Modell:
                 modell.zweifel.append((ALLE, f"Bauteil #{e.id()} ist keinem Geschoss zugeordnet und reicht "
                                              "unter das Gelände."))
         grundriss, stuecke = _projektion(dreiecke)
+        if not grundriss.is_empty:
+            bauteile_roh.append((e.GlobalId, grundriss))
         if oben > hoechster:
             hoechster, hat_hoehe = float(oben), True
         modell.teile += stuecke
@@ -255,6 +260,7 @@ def lies_modell(pfad, versatz=None) -> Modell:
     anderes = vereinige(sonstige)
     if lage is None:
         modell.geschosse, modell.umriss, modell.sonstiges = lokal, umriss, anderes
+        modell.bauteile = bauteile_roh
         return modell
     s, c, si, ost, nord, hoehe = lage
     matrix = [s * c, -s * si, s * si, s * c, ost, nord]
@@ -263,6 +269,8 @@ def lies_modell(pfad, versatz=None) -> Modell:
         return g if g.is_empty else affine_transform(g, matrix)
 
     modell.georeferenziert = True
+    modell.lage = lage
+    modell.bauteile = [(guid, nach_karte(g)) for guid, g in bauteile_roh]
     modell.geschosse = [Geschoss(g.name, g.hoehe, nach_karte(g.umriss), g.oberirdisch) for g in lokal]
     modell.umriss, modell.sonstiges = nach_karte(umriss), nach_karte(anderes)
     if modell.teile:
