@@ -1,8 +1,14 @@
-# B-Plan-Check
+# B-Plan-Check (Beta)
+
+> **Beta.** Das Programm läuft, ist aber noch nicht an Gebäudemodellen aus CAD-Programmen erprobt und noch nicht von einer
+> Fachperson gegengelesen. Was bis zur Version 1.0 fehlt und wie du mittesten kannst, steht in
+> [docs/vollversion.md](docs/vollversion.md).
 
 Prüft ein IFC4-Gebäudemodell gegen einen XPlanGML-Bebauungsplan und zeigt, wo das Gebäude die Festsetzungen
 verletzt. Das Ergebnis ist ein lesbarer Bericht (HTML und PDF), die Verstöße als Ebene für QGIS
 (GeoPackage) und als BCF-Datei für das BIM-Programm. Ein Fenster führt Leute ohne Kommandozeile durch die Prüfung.
+
+![Ergebnis einer Prüfung: Lageplan mit den Verstößen, daneben die sechs Regeln](docs/bilder/ergebnis.png)
 
 **Technische Vorprüfung, keine rechtsverbindliche Auskunft.** Nicht geprüft werden textliche Festsetzungen,
 Abstandsflächen und Landesrecht.
@@ -128,9 +134,9 @@ Planwert, und die Prüfung meldet eine Warnung.
 
 ## Fenster
 
-`bplancheck fenster` öffnet ein Fenster mit drei Dateifeldern, Gelände- und Geschossoptionen, Eingabemaske für
-fehlende Festsetzungen, Knopf „Prüfen“ (läuft im Hintergrund), Ergebnistabelle und den Knöpfen „Bericht öffnen“,
-„Ordner öffnen“ und „Mit Beispiel ausprobieren“.
+`bplancheck fenster` öffnet ein Fenster mit drei Dateifeldern. Unter „Weitere Angaben“ stehen Geländehöhe, Bezugshöhe und die
+Regeln für Vollgeschosse. Nach dem Prüfen zeigt es den Lageplan. Ein Klick auf eine Regel hebt die Stelle hervor und zeigt den
+Rechenweg. Von dort öffnest du Bericht, PDF und Ordner.
 
 ## QGIS
 

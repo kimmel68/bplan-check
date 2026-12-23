@@ -568,11 +568,11 @@ def _hoehe(x, angabe, lokal):
     elif code == 2000 or code in RELATIV:
         if code == 2000:
             null, name = x.opt.gelaendehoehe, "Gelände"
-            fehlt = "Höhe ist über dem Gelände festgesetzt; die Geländehöhe (Option gelaendehoehe) fehlt"
+            fehlt = "Höhe ist über dem Gelände festgesetzt; die Angabe „Geländehöhe“ fehlt"
         else:
             name = RELATIV[code]
             null = x.plan.bezugshoehe if code == 3000 and x.plan.bezugshoehe is not None else x.opt.bezugshoehe
-            fehlt = (f"Höhe ist ab '{name}' festgesetzt; dafür fehlt die Bezugshöhe in m über NHN (Option bezugshoehe), "
+            fehlt = (f"Höhe ist ab '{name}' festgesetzt; dafür fehlt die Angabe „Bezugshöhe“ (m über NHN), "
                      "die Geländehöhe gilt hier nicht")
         if null is None:
             return OFFEN, None, None, fehlt

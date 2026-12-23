@@ -4,7 +4,7 @@ import re
 from beispielwelt import REGELN, lauf, ring
 from pdftext import pdf_text
 
-WARNSATZ = ("Technische Vorprüfung, keine rechtsverbindliche Auskunft. "
+WARNSATZ = ("Beta-Version. Technische Vorprüfung, keine rechtsverbindliche Auskunft. "
             "Nicht geprüft werden textliche Festsetzungen, Abstandsflächen und Landesrecht.")
 
 

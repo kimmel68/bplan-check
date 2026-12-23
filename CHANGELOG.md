@@ -1,8 +1,8 @@
 # Änderungen
 
-## 0.1.0 (noch nicht veröffentlicht)
+## 0.1.0b1 (noch nicht veröffentlicht)
 
-Erste Version.
+Erste Beta.
 
 - Prüfung eines IFC4-Modells gegen einen XPlanGML-Bebauungsplan: Baugrenze, Baulinie, GRZ, GFZ, Vollgeschosse, Gebäudehöhe
 - Bericht als HTML und PDF, Ebenen als GeoPackage, Verstöße als BCF

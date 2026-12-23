@@ -19,11 +19,13 @@ from shapely import union_all  # noqa: E402
 from shapely.geometry import box  # noqa: E402
 from shapely.geometry.polygon import orient  # noqa: E402
 
+from .auswertung import _in_plan  # noqa: E402
 from .regeln import VERLETZT  # noqa: E402
 
 FARBE = {
     "geltungsbereich": "#8a8a8a", "baugebiet": "#f3ecc4", "uebf": "#d5ead0", "uebf_rand": "#2e7d32",
-    "baulinie": "#000000", "grundstueck": "#000000", "umriss": "#4f6272", "verstoss": "#d7261e",
+    "baulinie": "#000000", "grundstueck": "#000000", "umriss": "#4f6272", "uebergangen": "#2c3a46",
+    "verstoss": "#d7261e",
 }
 MIN_KANTE = 30.0  # m, kleinster Ausschnitt
 # Nur diese Regeln haben einen Ort im Plan. GRZ, GFZ, Geschosse und Höhe betreffen das ganze
@@ -133,6 +135,17 @@ def zeichne(daten, *, ausschnitt=None, breite_cm=17.0, hoehe_cm=14.0):
         if not g.is_empty:
             _flaeche(ax, g, facecolor=FARBE["umriss"], edgecolor="none", alpha=0.9, zorder=5)
             legende.append(Patch(facecolor=FARBE["umriss"], edgecolor="#2c3a46", label="Gebäudeumriss"))
+    # Was über den Umriss ragt, aber nicht mitgerechnet ist: Dachüberstand, Balkon, Kellerteile
+    ragt = [_in_plan(u.grundriss, daten.modell.crs, daten.plan.crs) for u in daten.modell.uebergangen]
+    if daten.modell.georeferenziert and ragt:
+        g = union_all(ragt).difference(daten.umriss).intersection(sicht)
+        if not g.is_empty:
+            strich = {"lw": 1.2, "ls": "--"}
+            _flaeche(ax, g, facecolor=FARBE["umriss"], edgecolor="none", alpha=0.18, zorder=5)
+            _linie(ax, g.boundary.difference(daten.umriss.buffer(0.02)), color=FARBE["uebergangen"], zorder=8,
+                   **strich)
+            legende.append(Patch(facecolor=FARBE["umriss"] + "2e", edgecolor=FARBE["uebergangen"],
+                                 label="Ragt über, nicht mitgerechnet", **strich))
     verletzt = [e for e in daten.ergebnisse if e.status == VERLETZT]
     orte = [e for e in verletzt if e.regel in ORTS_REGELN and e.geometrie is not None]
     baulinie_verletzt = False

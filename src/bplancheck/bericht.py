@@ -23,10 +23,9 @@ from . import lageplan
 from .auswertung import STATUS_WORT, deutsch, nachkommastellen, regel_name, zahl
 from .regeln import ERFUELLT, OFFEN, REGELN, TEXTHINWEIS, VERLETZT
 
-WARNSATZ = ("Technische Vorprüfung, keine rechtsverbindliche Auskunft. "
+WARNSATZ = ("Beta-Version. Technische Vorprüfung, keine rechtsverbindliche Auskunft. "
             "Nicht geprüft werden textliche Festsetzungen, Abstandsflächen und Landesrecht.")
 FARBE = {ERFUELLT: "#1b5e20", VERLETZT: "#b71c1c", OFFEN: "#8a5a00"}
-HINTERGRUND = {ERFUELLT: "#e3f1e4", VERLETZT: "#fbe3e3", OFFEN: "#fdf1d6"}
 SCHRIFT = Path(matplotlib.get_data_path()) / "fonts" / "ttf"
 
 
@@ -77,31 +76,68 @@ def _zusammenfassung_zeilen(daten):
 # ---------------------------------------------------------------- HTML
 
 _CSS = """
-body{font-family:"DejaVu Sans",Arial,Helvetica,sans-serif;color:#1d1d1d;margin:0 auto;max-width:900px;
-padding:18px;font-size:14px;line-height:1.4}
-h1{font-size:22px;margin:4px 0 8px}
-h2{font-size:17px;border-bottom:1px solid #bbb;padding-bottom:3px;margin-top:26px}
-h3{font-size:15px;margin:18px 0 6px}
-.warnsatz{border:2px solid #8a5a00;background:#fdf1d6;padding:8px 10px;font-weight:bold}
-table{border-collapse:collapse;width:100%;margin:6px 0}
-th,td{border:1px solid #ccc;padding:4px 7px;text-align:left;vertical-align:top}
-th{background:#f2f2f2;font-weight:600;width:30%}
-.status{display:inline-block;padding:1px 8px;border-radius:10px;font-weight:bold;font-size:13px;
-border:1px solid currentColor}
-.status.verletzt{color:#b71c1c;background:#fbe3e3}
-.status.erfuellt{color:#1b5e20;background:#e3f1e4}
-.status.nicht_pruefbar{color:#8a5a00;background:#fdf1d6}
-.gesamturteil{font-size:16px;font-weight:bold;padding:8px 10px;border-left:6px solid #555;background:#f6f6f6}
-.rechenweg{margin:6px 0}
-.hinweise li{margin:2px 0}
-.lageplan svg{max-width:100%;height:auto}
-.klein{font-size:12px;color:#555}
-footer{margin-top:28px;border-top:1px solid #bbb;padding-top:8px}
+:root{color-scheme:light dark;--grund:#f3f4f6;--flaeche:#fff;--text:#1a1e24;--leise:#555d68;--linie:#d9dde2;
+--gut:#17643a;--gut-hof:#e5f2ea;--offen:#754700;--offen-hof:#fcefd2;--fehler:#a11b1b;--fehler-hof:#fbe8e7}
+@media screen and (prefers-color-scheme:dark){:root{--grund:#15181c;--flaeche:#1e2227;--text:#eceef1;
+--leise:#a9b1bc;--linie:#363c44;--gut:#84d6a2;--gut-hof:#183122;--offen:#f0c06a;--offen-hof:#35290f;
+--fehler:#ffa39c;--fehler-hof:#3c1d1c}}
+*{box-sizing:border-box}
+body{font:14px/20px "Segoe UI",system-ui,sans-serif;color:var(--text);background:var(--grund);margin:0 auto;
+max-width:1008px;padding:32px 24px}
+h1{font-size:14px;line-height:20px;font-weight:600;color:var(--leise);margin:0 0 8px}
+h2{font-size:20px;line-height:28px;font-weight:600;margin:40px 0 12px}
+h3{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;font-size:16px;line-height:24px;font-weight:600;margin:0 0 8px}
+p{margin:0 0 8px}
+.zeichen{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;
+stroke-linejoin:round}
+.gesamturteil{display:flex;gap:12px;align-items:center;font-size:28px;line-height:36px;font-weight:600;margin:0 0 8px}
+.gesamturteil span{display:flex}.gesamturteil .zeichen{width:36px;height:36px}
+.farbe-verletzt{color:var(--fehler)}.farbe-nicht_pruefbar{color:var(--offen)}.farbe-erfuellt{color:var(--gut)}
+.warnsatz{border-left:4px solid var(--offen);background:var(--offen-hof);padding:12px 16px;margin:16px 0}
+.status{display:inline-flex;gap:6px;align-items:center;padding:4px 8px;border-radius:6px;font-size:14px;
+line-height:20px;font-weight:600;white-space:nowrap}
+.status.verletzt{color:var(--fehler);background:var(--fehler-hof)}
+.status.erfuellt{color:var(--gut);background:var(--gut-hof)}
+.status.nicht_pruefbar{color:var(--offen);background:var(--offen-hof)}
+.keine{padding:4px 8px;color:var(--leise)}
+table{border-collapse:collapse;width:100%;background:var(--flaeche);border:1px solid var(--linie)}
+th,td{border-bottom:1px solid var(--linie);padding:8px 12px;text-align:left;vertical-align:top}
+th{font-weight:600}
+.uebersicht thead th{color:var(--leise);font-weight:400;font-size:12px;line-height:16px}
+.uebersicht td.zahl,.uebersicht th.zahl{text-align:right;font-variant-numeric:tabular-nums}
+.uebersicht td,.uebersicht tbody th{vertical-align:middle}
+.angaben th{width:30%}
+.lageplan{background:#fff;border:1px solid var(--linie);border-radius:8px;padding:16px}
+.lageplan svg{display:block;width:100%;height:auto;max-height:720px}
+.regel{border-top:1px solid var(--linie);padding:16px 0}
+.regel dl{display:flex;flex-wrap:wrap;gap:8px 32px;margin:0 0 8px}
+.regel dt{color:var(--leise);font-size:12px;line-height:16px}
+.regel dd{margin:0;font-size:16px;line-height:24px;font-weight:600;font-variant-numeric:tabular-nums}
+.rechenweg{max-width:75ch}
+.hinweise{margin:0;padding-left:20px;color:var(--leise);max-width:75ch}
+.hinweise li{margin:4px 0}
+.klein{font-size:12px;line-height:16px;color:var(--leise)}
+footer{margin-top:40px;border-top:1px solid var(--linie);padding-top:16px}
+a{color:inherit}
+a:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+@media print{:root{--grund:#fff}body{max-width:none;padding:0}.regel,.lageplan,tr{break-inside:avoid}}
 """
 
+# Zeichen je Status, dieselben wie im Fenster. Status steht immer als Zeichen und Wort da.
+_ZEICHEN = {
+    ERFUELLT: '<circle cx="12" cy="12" r="9"/><path d="M8 12.4l2.8 2.8L16.2 9.6"/>',
+    VERLETZT: '<circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/>',
+    OFFEN: '<circle cx="12" cy="12" r="9" stroke-dasharray="3.2 2.45"/>'
+           '<path d="M9.6 9.8a2.5 2.5 0 1 1 3.7 2.2c-.9.5-1.3 1-1.3 1.8M12 16.7v.1"/>',
+}
 
-def _status_html(status):
-    return f'<span class="status {status}">{STATUS_WORT[status]}</span>'
+
+def _zeichen(status):
+    return f'<svg class="zeichen" viewBox="0 0 24 24" aria-hidden="true">{_ZEICHEN[status]}</svg>'
+
+
+def _status_html(status, text=None):
+    return f'<span class="status {status}">{_zeichen(status)}{text or STATUS_WORT[status]}</span>'
 
 
 def html_text(daten) -> str:
@@ -118,21 +154,25 @@ def html_text(daten) -> str:
     ]
     if daten.handeingaben:
         kopf.append(("Festsetzungen", _von_hand(daten) + ": Wert von Hand eingegeben, nicht aus dem Plan"))
-    kopf_zeilen = "".join(f"<tr><th>{e(a)}</th><td>{e(b)}</td></tr>" for a, b in kopf)
-    zusammen = "".join(f"<tr><th>{e(name)}</th><td>{n}</td></tr>"
-                       for name, n, _ in _zusammenfassung_zeilen(daten))
-    regeln = []
+    kopf_zeilen = "".join(f"<tr><th scope=\"row\">{e(a)}</th><td>{e(b)}</td></tr>" for a, b in kopf)
+    zusammen = " ".join(_status_html(schl, f"{n} {e(name)}") if n else f'<span class="keine">0 {e(name)}</span>'
+                        for name, n, schl in _zusammenfassung_zeilen(daten))
+    uebersicht, regeln = [], []
     for nr, regel in enumerate(REGELN, start=1):
         ergebnis = next(x for x in daten.ergebnisse if x.regel == regel)
         ist, soll = _wert(ergebnis)
+        if ergebnis.einheit in ("m", "m²"):
+            ist, soll = (f"{w} {ergebnis.einheit}" if w != "–" else w for w in (ist, soll))
+        name = e(regel_name(regel))
+        uebersicht.append(f"""<tr><th scope="row"><a href="#regel-{nr}">{name}</a></th>
+<td>{_status_html(ergebnis.status)}</td><td class="zahl">{e(ist)}</td><td class="zahl">{e(soll)}</td></tr>""")
         hinweise = "".join(f"<li>{e(h)}</li>" for h in _hinweise(ergebnis))
-        regeln.append(f"""<section class="regel"><h3>{nr}. {e(regel_name(regel))} {_status_html(ergebnis.status)}</h3>
-<table><tr><th>Ist</th><td>{e(ist)}</td></tr><tr><th>Soll</th><td>{e(soll)}</td></tr>
-<tr><th>Einheit</th><td>{e(_einheit(ergebnis))}</td></tr></table>
-<p class="rechenweg"><b>Rechenweg:</b> {e(deutsch(ergebnis.rechenweg))}</p>
-<ul class="hinweise">{hinweise}</ul></section>""")
+        regeln.append(f"""<section class="regel" id="regel-{nr}"><h3>{nr}. {name} {_status_html(ergebnis.status)}</h3>
+<dl><div><dt>Ist</dt><dd>{e(ist)}</dd></div><div><dt>Soll</dt><dd>{e(soll)}</dd></div></dl>
+<p class="rechenweg"><b>Rechenweg:</b> {e(deutsch(ergebnis.rechenweg)).replace('-&gt;', '→')}</p>
+{f'<ul class="hinweise">{hinweise}</ul>' if hinweise else ''}</section>""")
     eingabe = "".join(f"<li>{e(deutsch(w))}</li>" for w in daten.warnungen) or "<li>keine</li>"
-    svg = lageplan.svg(daten)
+    urteil = VERLETZT if daten.verletzt else OFFEN if daten.nicht_pruefbar else ERFUELLT
     return f"""<!DOCTYPE html>
 <html lang="de"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -140,15 +180,19 @@ def html_text(daten) -> str:
 <style>{_CSS}</style></head>
 <body>
 <h1>Prüfbericht B-Plan-Check</h1>
+<p class="gesamturteil"><span class="farbe-{urteil}">{_zeichen(urteil)}</span>{e(daten.gesamturteil)}</p>
+<p>{zusammen}</p>
 <p class="warnsatz">{e(WARNSATZ)}</p>
-<table>{kopf_zeilen}</table>
-<h2>Zusammenfassung</h2>
-<p class="gesamturteil">{e(daten.gesamturteil)}</p>
-<table>{zusammen}</table>
 <h2>Lageplan</h2>
-<div class="lageplan">{svg}</div>
+<div class="lageplan">{lageplan.svg(daten)}</div>
+<h2>Übersicht</h2>
+<table class="uebersicht"><thead><tr><th scope="col">Regel</th><th scope="col">Status</th>
+<th scope="col" class="zahl">Ist</th><th scope="col" class="zahl">Soll</th></tr></thead>
+<tbody>{''.join(uebersicht)}</tbody></table>
 <h2>Ergebnisse je Regel</h2>
 {''.join(regeln)}
+<h2>Eingaben</h2>
+<table class="angaben">{kopf_zeilen}</table>
 <h2>Hinweise zur Eingabe</h2>
 <ul class="hinweise">{eingabe}</ul>
 <footer><p class="warnsatz">{e(WARNSATZ)}</p>
@@ -227,7 +271,7 @@ def pdf_bytes(daten) -> bytes:
     s = _stile()
     puffer = io.BytesIO()
     breite = A4[0] - 36 * mm
-    fuss = "Technische Vorprüfung, keine rechtsverbindliche Auskunft. B-Plan-Check " + daten.version
+    fuss = "Beta-Version. Technische Vorprüfung, keine rechtsverbindliche Auskunft. B-Plan-Check " + daten.version
 
     def e(text):
         return escape(str(text))

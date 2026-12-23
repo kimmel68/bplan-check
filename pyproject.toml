@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "bplancheck"
-version = "0.1.0"
+version = "0.1.0b1"
 description = "Prueft ein IFC4-Gebaeudemodell gegen einen XPlanGML-Bebauungsplan"
 requires-python = ">=3.10"
 license = { text = "GPL-3.0-or-later" }
 dependencies = ["ifcopenshell", "shapely>=2", "pyproj", "lxml", "numpy", "geopandas", "pyogrio",
-    "matplotlib", "reportlab"]
+    "matplotlib", "reportlab", "PySide6-Essentials"]
 
 [project.optional-dependencies]
 test = ["pytest"]
@@ -21,7 +21,7 @@ bplancheck = "bplancheck.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-bplancheck = ["beispieldaten/*.gml"]
+bplancheck = ["beispieldaten/*.gml", "oberflaeche/bilder/*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
