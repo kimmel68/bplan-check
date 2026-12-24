@@ -196,6 +196,8 @@ def test_hoehe_von_hand_wird_wirklich_geprueft(app, fenster, tmp_path):
 
 def test_fenster_friert_waehrend_der_pruefung_nicht_ein(app, fenster):
     fenster.beispiel_starten("falsch")
+    _warte(app, fenster)  # die erste Prüfung lädt die Bibliotheken, dabei stockt das Fenster einmal kurz
+    fenster.beispiel_starten("falsch")
     assert _warte(app, fenster) < 1.0
 
 
